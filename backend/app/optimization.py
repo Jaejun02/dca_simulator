@@ -1,0 +1,363 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cvxpy as cp
+import numpy as np
+
+from backend.app.models import AllocationItem, OptimizationSummary, PortfolioStats
+
+
+@dataclass
+class OptimizationResult:
+    weights: np.ndarray
+    info: dict[str, float | str | None]
+    used_fallback: bool = False
+
+
+def min_effective_assets(asset_count: int) -> int:
+    return min(max(3, int(np.ceil(asset_count / 2))), asset_count)
+
+
+def solve_optimizations(
+    tickers: list[str],
+    a: np.ndarray,
+    b: np.ndarray,
+    cvar_alpha: float,
+    capital_base: float,
+    cvar_limit_ratio: float | None,
+    cvar_gamma: float,
+    entropy_tau: float,
+    minimum_weights: dict[str, float] | None,
+    maximum_weights: dict[str, float] | None,
+    solver: str,
+    per_cadence_contribution: float,
+) -> tuple[list[OptimizationSummary], list[str], int]:
+    n_min_eff = min_effective_assets(len(tickers))
+    warnings: list[str] = []
+    benchmark_weights = feasible_baseline_weights(tickers, minimum_weights, maximum_weights)
+    benchmark = _summary(
+        key="benchmark",
+        label="Benchmark",
+        tickers=tickers,
+        weights=benchmark_weights,
+        a=a,
+        b=b,
+        alpha=cvar_alpha,
+        per_cadence_contribution=per_cadence_contribution,
+    )
+    benchmark_loss_cvar = benchmark.stats.loss_cvar
+
+    cvar_cap = -capital_base * (1 - cvar_limit_ratio) if cvar_limit_ratio is not None else None
+    min_result = _safe_optimize(
+        "minimum_risk",
+        minimize_cvar_weights,
+        tickers,
+        a,
+        b,
+        cvar_alpha,
+        capital_base,
+        n_min_eff,
+        minimum_weights,
+        maximum_weights,
+        solver,
+        entropy_tau,
+        cvar_cap,
+        cvar_gamma,
+        benchmark_weights,
+        warnings,
+    )
+    target_result = _safe_optimize(
+        "target_return",
+        maximize_cvar_weights,
+        tickers,
+        a,
+        b,
+        cvar_alpha,
+        capital_base,
+        n_min_eff,
+        minimum_weights,
+        maximum_weights,
+        solver,
+        entropy_tau,
+        cvar_cap,
+        cvar_gamma,
+        benchmark_weights,
+        warnings,
+    )
+
+    summaries = [
+        _summary(
+            key="minimum_risk",
+            label="Minimum Risk",
+            tickers=tickers,
+            weights=min_result.weights,
+            a=a,
+            b=b,
+            alpha=cvar_alpha,
+            per_cadence_contribution=per_cadence_contribution,
+            solver_used=str(min_result.info.get("solver_used")) if min_result.info.get("solver_used") else None,
+            status=str(min_result.info.get("status")) if min_result.info.get("status") else None,
+            used_fallback=min_result.used_fallback,
+        ),
+        _summary(
+            key="target_return",
+            label="Target Return",
+            tickers=tickers,
+            weights=target_result.weights,
+            a=a,
+            b=b,
+            alpha=cvar_alpha,
+            per_cadence_contribution=per_cadence_contribution,
+            solver_used=str(target_result.info.get("solver_used")) if target_result.info.get("solver_used") else None,
+            status=str(target_result.info.get("status")) if target_result.info.get("status") else None,
+            used_fallback=target_result.used_fallback,
+        ),
+        benchmark,
+    ]
+    for summary in summaries[:2]:
+        if summary.stats.loss_cvar > benchmark_loss_cvar + 1e-6:
+            warnings.append(f"{summary.label} has higher tail loss than the benchmark; review constraints and inputs.")
+    return summaries, warnings, n_min_eff
+
+
+def feasible_baseline_weights(
+    tickers: list[str],
+    minimum_weights: dict[str, float] | None = None,
+    maximum_weights: dict[str, float] | None = None,
+) -> np.ndarray:
+    minimum = np.asarray([float((minimum_weights or {}).get(ticker, 0.0)) for ticker in tickers], dtype=float)
+    maximum = np.asarray([float((maximum_weights or {}).get(ticker, 1.0)) for ticker in tickers], dtype=float)
+    if np.any(minimum < 0) or np.any(maximum < 0) or np.any(minimum > maximum):
+        raise ValueError("Weight constraints are infeasible.")
+    if minimum.sum() > 1 + 1e-9 or maximum.sum() < 1 - 1e-9:
+        raise ValueError("Weight constraints cannot sum to 100%.")
+    weights = minimum.copy()
+    remaining = 1.0 - weights.sum()
+    while remaining > 1e-12:
+        capacity = maximum - weights
+        active = capacity > 1e-12
+        if not np.any(active):
+            break
+        addition = min(remaining / active.sum(), float(capacity[active].min()))
+        weights[active] += addition
+        remaining = 1.0 - weights.sum()
+    return weights / weights.sum()
+
+
+def terminal_wealth(a: np.ndarray, b: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    return np.asarray(a, dtype=float) + np.asarray(b, dtype=float) @ np.asarray(weights, dtype=float)
+
+
+def portfolio_stats(a: np.ndarray, b: np.ndarray, weights: np.ndarray, alpha: float) -> PortfolioStats:
+    wealth = terminal_wealth(a, b, weights)
+    losses = -wealth
+    var_loss = float(np.quantile(losses, alpha))
+    tail_losses = losses[losses >= var_loss]
+    loss_cvar = float(np.mean(tail_losses)) if len(tail_losses) else var_loss
+    return PortfolioStats(
+        mean_terminal_wealth=float(np.mean(wealth)),
+        median_terminal_wealth=float(np.median(wealth)),
+        p05_terminal_wealth=float(np.quantile(wealth, 0.05)),
+        tail_wealth_cvar=-loss_cvar,
+        loss_cvar=loss_cvar,
+    )
+
+
+def minimize_cvar_weights(
+    a: np.ndarray,
+    b: np.ndarray,
+    cvar_alpha: float,
+    wealth_scale: float,
+    n_min_eff: int,
+    tickers: list[str],
+    minimum_weights: dict[str, float] | None,
+    maximum_weights: dict[str, float] | None,
+    solver: str,
+    entropy_tau: float,
+    _cvar_cap: float | None = None,
+    _cvar_gamma: float = 2.0,
+) -> OptimizationResult:
+    a_scaled, b_scaled = np.asarray(a) / wealth_scale, np.asarray(b) / wealth_scale
+    n, assets = b_scaled.shape
+    w = cp.Variable(assets, nonneg=True)
+    z = cp.Variable()
+    u = cp.Variable(n, nonneg=True)
+    wealth = a_scaled + b_scaled @ w
+    losses = -wealth
+    constraints = _constraints(w, u, losses, z, n_min_eff, tickers, minimum_weights, maximum_weights)
+    cvar = z + (1.0 / ((1.0 - cvar_alpha) * n)) * cp.sum(u)
+    entropy = cp.sum(cp.entr(w)) if entropy_tau > 0 else 0
+    problem = cp.Problem(cp.Minimize(cvar - entropy_tau * entropy), constraints)
+    _, solver_used = solve_cvxpy_problem(problem, solver=solver)
+    weights = np.array(w.value).flatten()
+    return OptimizationResult(
+        weights=weights,
+        info={"status": problem.status, "solver_used": solver_used, "cvar_value": float(cvar.value * wealth_scale)},
+    )
+
+
+def maximize_cvar_weights(
+    a: np.ndarray,
+    b: np.ndarray,
+    cvar_alpha: float,
+    wealth_scale: float,
+    n_min_eff: int,
+    tickers: list[str],
+    minimum_weights: dict[str, float] | None,
+    maximum_weights: dict[str, float] | None,
+    solver: str,
+    entropy_tau: float,
+    cvar_cap: float | None = None,
+    cvar_gamma: float = 2.0,
+) -> OptimizationResult:
+    a_scaled, b_scaled = np.asarray(a) / wealth_scale, np.asarray(b) / wealth_scale
+    cap_scaled = cvar_cap / wealth_scale if cvar_cap is not None else None
+    n, assets = b_scaled.shape
+    w = cp.Variable(assets, nonneg=True)
+    z = cp.Variable()
+    u = cp.Variable(n, nonneg=True)
+    wealth = a_scaled + b_scaled @ w
+    losses = -wealth
+    constraints = _constraints(w, u, losses, z, n_min_eff, tickers, minimum_weights, maximum_weights)
+    cvar = z + (1.0 / ((1.0 - cvar_alpha) * n)) * cp.sum(u)
+    entropy = cp.sum(cp.entr(w)) if entropy_tau > 0 else 0
+    mean_wealth = cp.sum(wealth) / n
+    if cap_scaled is not None:
+        constraints.append(cvar <= cap_scaled)
+        objective = cp.Maximize(mean_wealth + entropy_tau * entropy)
+    else:
+        objective = cp.Maximize(mean_wealth - cvar_gamma * cvar + entropy_tau * entropy)
+    problem = cp.Problem(objective, constraints)
+    _, solver_used = solve_cvxpy_problem(problem, solver=solver)
+    weights = np.array(w.value).flatten()
+    return OptimizationResult(
+        weights=weights,
+        info={
+            "status": problem.status,
+            "solver_used": solver_used,
+            "cvar_value": float(cvar.value * wealth_scale),
+            "mean_wealth_value": float(mean_wealth.value * wealth_scale),
+        },
+    )
+
+
+def solve_cvxpy_problem(problem: cp.Problem, solver: str = "CLARABEL", max_iter: int = 50_000) -> tuple[float, str]:
+    preferred = str(solver).upper()
+    fallback_solvers = [preferred] + [name for name in ("CLARABEL", "ECOS", "SCS") if name != preferred]
+    installed = set(cp.installed_solvers())
+    last_error: Exception | None = None
+    for solver_name in fallback_solvers:
+        if solver_name not in installed:
+            continue
+        try:
+            if solver_name == "CLARABEL":
+                result = problem.solve(solver=solver_name, max_iter=max_iter)
+            elif solver_name == "SCS":
+                result = problem.solve(solver=solver_name, max_iters=max_iter, eps=1e-5)
+            else:
+                result = problem.solve(solver=solver_name, max_iters=max_iter)
+        except cp.SolverError as exc:
+            last_error = exc
+            continue
+        if problem.status in {cp.OPTIMAL, cp.OPTIMAL_INACCURATE}:
+            return float(result), solver_name
+    if last_error is not None:
+        raise last_error
+    raise cp.SolverError("No compatible CVXPY solver is installed.")
+
+
+def _constraints(
+    w: cp.Variable,
+    u: cp.Variable,
+    losses: cp.Expression,
+    z: cp.Variable,
+    n_min_eff: int,
+    tickers: list[str],
+    minimum_weights: dict[str, float] | None,
+    maximum_weights: dict[str, float] | None,
+) -> list[cp.Constraint]:
+    constraints: list[cp.Constraint] = [
+        u >= losses - z * np.ones(losses.shape[0]),
+        u >= 0,
+        cp.sum(w) == 1.0,
+        cp.sum_squares(w) <= 1.0 / float(n_min_eff),
+    ]
+    if minimum_weights is not None:
+        constraints.append(w >= np.asarray([minimum_weights.get(ticker, 0.0) for ticker in tickers], dtype=float))
+    if maximum_weights is not None:
+        constraints.append(w <= np.asarray([maximum_weights.get(ticker, 1.0) for ticker in tickers], dtype=float))
+    return constraints
+
+
+def _safe_optimize(
+    key: str,
+    optimizer: callable,
+    tickers: list[str],
+    a: np.ndarray,
+    b: np.ndarray,
+    cvar_alpha: float,
+    capital_base: float,
+    n_min_eff: int,
+    minimum_weights: dict[str, float] | None,
+    maximum_weights: dict[str, float] | None,
+    solver: str,
+    entropy_tau: float,
+    cvar_cap: float | None,
+    cvar_gamma: float,
+    benchmark_weights: np.ndarray,
+    warnings: list[str],
+) -> OptimizationResult:
+    try:
+        result = optimizer(
+            a,
+            b,
+            cvar_alpha,
+            capital_base,
+            n_min_eff,
+            tickers,
+            minimum_weights,
+            maximum_weights,
+            solver,
+            entropy_tau,
+            cvar_cap,
+            cvar_gamma,
+        )
+        if np.sum(result.weights**2) > 1 / n_min_eff + 1e-6:
+            warnings.append(f"{key} violated the diversification constraint; using benchmark fallback.")
+            return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
+        return result
+    except Exception as exc:  # noqa: BLE001 - UI should receive a fallback, not a blank result.
+        warnings.append(f"{key} optimization failed ({exc}); using benchmark fallback.")
+        return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
+
+
+def _summary(
+    key: str,
+    label: str,
+    tickers: list[str],
+    weights: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    alpha: float,
+    per_cadence_contribution: float,
+    solver_used: str | None = None,
+    status: str | None = None,
+    used_fallback: bool = False,
+) -> OptimizationSummary:
+    hhi = float(np.sum(weights**2))
+    return OptimizationSummary(
+        key=key,
+        label=label,
+        allocations=[
+            AllocationItem(ticker=ticker, weight=float(weight), contribution_amount=float(weight * per_cadence_contribution))
+            for ticker, weight in zip(tickers, weights, strict=True)
+        ],
+        stats=portfolio_stats(a, b, weights, alpha),
+        effective_assets=float(1 / hhi) if hhi > 0 else 0.0,
+        hhi=hhi,
+        solver_used=solver_used,
+        status=status,
+        used_fallback=used_fallback,
+    )
+
