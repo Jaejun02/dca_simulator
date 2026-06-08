@@ -65,7 +65,7 @@ def test_solve_optimizations_returns_three_summaries() -> None:
     a = np.full(30, 1000.0)
     b = rng.normal(loc=400.0, scale=25.0, size=(30, 4))
 
-    summaries, warnings, n_min_eff = solve_optimizations(
+    summaries, warnings, n_min_eff, enforce_hhi = solve_optimizations(
         tickers=tickers,
         a=a,
         b=b,
@@ -82,7 +82,34 @@ def test_solve_optimizations_returns_three_summaries() -> None:
 
     assert len(summaries) == 3
     assert n_min_eff == 3
+    assert enforce_hhi is True
     assert warnings == []
     for summary in summaries:
         assert np.isclose(sum(item.weight for item in summary.allocations), 1.0)
 
+
+def test_user_weight_limits_disable_hhi_default() -> None:
+    tickers = ["A", "B", "C", "D"]
+    a = np.full(20, 1000.0)
+    b = np.tile(np.array([[500.0, 100.0, 90.0, 80.0]]), (20, 1))
+
+    summaries, warnings, _n_min_eff, enforce_hhi = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.9,
+        capital_base=1500.0,
+        cvar_limit_ratio=None,
+        cvar_gamma=2.0,
+        entropy_tau=0.0,
+        minimum_weights={"A": 0.9},
+        maximum_weights=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    assert enforce_hhi is False
+    assert warnings == []
+    target = next(summary for summary in summaries if summary.key == "target_return")
+    assert target.hhi > 1 / 3
+    assert target.allocations[0].weight >= 0.9

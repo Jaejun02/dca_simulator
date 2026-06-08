@@ -51,7 +51,7 @@ def run_simulation(
 
     if progress is not None:
         progress("Solving contribution allocations.")
-    optimizations, optimization_warnings, n_min_eff = solve_optimizations(
+    optimizations, optimization_warnings, n_min_eff, enforce_hhi = solve_optimizations(
         request.tickers,
         scenarios.a,
         scenarios.b,
@@ -78,6 +78,7 @@ def run_simulation(
             scenario_converged=scenarios.converged,
             cvar_alpha=request.cvar_alpha,
             min_effective_assets=n_min_eff,
+            diversification_mode="hhi_default" if enforce_hhi else "user_weight_limits",
             covariance_shrinkage=risk.covariance_shrinkage,
             mean_shrinkage_ratio=risk.mean_shrinkage_ratio,
             winsorized_assets=[diag.ticker for diag in winsor.diagnostics if diag.applied],
@@ -85,4 +86,3 @@ def run_simulation(
         ),
         warnings=warnings,
     )
-

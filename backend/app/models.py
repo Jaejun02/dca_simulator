@@ -19,7 +19,12 @@ class SimulationInput(BaseModel):
     investment_date: int | None = Field(default=None, ge=1, le=31)
     date_mapping_policy: DateMappingPolicy = "nearest"
     cvar_alpha: float = Field(default=0.95, gt=0.0, lt=1.0)
-    cvar_limit_ratio: float | None = Field(default=None, gt=0.0, lt=1.0)
+    cvar_limit_ratio: float | None = Field(
+        default=None,
+        gt=0.0,
+        lt=1.0,
+        description="Optional maximum tail-loss fraction. Use 0.15 for a 15% CVaR loss limit.",
+    )
     start_date: date = date(2025, 12, 5)
     objective_date: date = date(2040, 12, 5)
     initial_holdings: dict[str, float] | None = None
@@ -140,6 +145,7 @@ class Diagnostics(BaseModel):
     scenario_converged: bool
     cvar_alpha: float
     min_effective_assets: int
+    diversification_mode: Literal["hhi_default", "user_weight_limits"]
     covariance_shrinkage: float
     mean_shrinkage_ratio: float
     winsorized_assets: list[str]
@@ -168,4 +174,3 @@ class RunRecord(BaseModel):
     result: SimulationResult | None = None
     error: str | None = None
     warnings: list[str] = Field(default_factory=list)
-

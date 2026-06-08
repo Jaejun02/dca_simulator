@@ -247,8 +247,16 @@ function InputPage({ form, setForm, onSubmit, loadingDefaults, submitError }) {
           <Field label="CVaR alpha" helper="Tail confidence level. Higher values focus the optimizer on rarer downside paths.">
             <input type="number" min="0.8" max="0.99" step="0.01" value={form.cvar_alpha} onChange={(event) => setFormField(setForm, "cvar_alpha", event.target.value)} />
           </Field>
-          <Field label="CVaR limit ratio" helper="Optional hard risk limit for target-return mode. Leave blank for the mean-CVaR trade-off.">
-            <input value={form.cvar_limit_ratio ?? ""} onChange={(event) => setFormField(setForm, "cvar_limit_ratio", event.target.value)} placeholder="blank" />
+          <Field label="Max tail loss" helper="Optional CVaR loss cap. Enter 0.15 for a maximum 15% tail loss; leave blank for the mean-CVaR trade-off.">
+            <input
+              type="number"
+              min="0.01"
+              max="0.99"
+              step="0.01"
+              value={form.cvar_limit_ratio ?? ""}
+              onChange={(event) => setFormField(setForm, "cvar_limit_ratio", event.target.value)}
+              placeholder="blank"
+            />
           </Field>
         </div>
         <div className="field-row">
@@ -377,7 +385,7 @@ function DiagnosticsGrid({ diagnostics }) {
     ["Engine", diagnostics.scenario_engine.replace("_", " ")],
     ["Scenarios", diagnostics.scenario_count.toLocaleString()],
     ["Converged", diagnostics.scenario_converged ? "Yes" : "Max reached"],
-    ["Min effective assets", diagnostics.min_effective_assets],
+    ["Diversification", diagnostics.diversification_mode === "hhi_default" ? `HHI ${diagnostics.min_effective_assets}+` : "User limits"],
     ["Covariance shrink", formatPct(diagnostics.covariance_shrinkage)],
     ["Mean shrink", formatPct(diagnostics.mean_shrinkage_ratio)],
   ];
@@ -621,4 +629,3 @@ function validationMessage(body) {
 }
 
 export default App;
-
