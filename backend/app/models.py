@@ -145,7 +145,7 @@ class Diagnostics(BaseModel):
     scenario_converged: bool
     cvar_alpha: float
     min_effective_assets: int
-    diversification_mode: Literal["hhi_default", "user_weight_limits"]
+    diversification_mode: Literal["hhi"]
     covariance_shrinkage: float
     mean_shrinkage_ratio: float
     winsorized_assets: list[str]

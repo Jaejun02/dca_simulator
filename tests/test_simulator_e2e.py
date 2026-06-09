@@ -49,9 +49,8 @@ def test_run_simulation_end_to_end_with_synthetic_yfinance_data() -> None:
     assert result.diagnostics.horizon_months == 2
     assert result.diagnostics.scenario_engine == "stationary_bootstrap"
     assert result.diagnostics.scenario_count >= 1000
-    assert result.diagnostics.diversification_mode == "hhi_default"
+    assert result.diagnostics.diversification_mode == "hhi"
     assert {summary.key for summary in result.optimizations} == {"minimum_risk", "target_return", "benchmark"}
     for summary in result.optimizations:
         assert np.isclose(sum(item.weight for item in summary.allocations), 1.0)
         assert np.isfinite(summary.stats.mean_terminal_wealth)
-

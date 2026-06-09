@@ -53,7 +53,7 @@ def test_run_api_with_mocked_simulator(monkeypatch) -> None:
                 scenario_converged=True,
                 cvar_alpha=request.cvar_alpha,
                 min_effective_assets=1,
-                diversification_mode="hhi_default",
+                diversification_mode="hhi",
                 covariance_shrinkage=0.2,
                 mean_shrinkage_ratio=0.3,
                 winsorized_assets=[],

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from backend.app.optimization import feasible_baseline_weights, portfolio_stats, solve_optimizations
+import pytest
+
+from backend.app.optimization import diversified_baseline_weights, feasible_baseline_weights, portfolio_stats, solve_optimizations
 from backend.app.scenarios import calculate_horizon, compute_A_B, get_cvar_estimate, monthly_contribution_schedule
 
 
@@ -65,7 +67,7 @@ def test_solve_optimizations_returns_three_summaries() -> None:
     a = np.full(30, 1000.0)
     b = rng.normal(loc=400.0, scale=25.0, size=(30, 4))
 
-    summaries, warnings, n_min_eff, enforce_hhi = solve_optimizations(
+    summaries, warnings, n_min_eff = solve_optimizations(
         tickers=tickers,
         a=a,
         b=b,
@@ -82,18 +84,18 @@ def test_solve_optimizations_returns_three_summaries() -> None:
 
     assert len(summaries) == 3
     assert n_min_eff == 3
-    assert enforce_hhi is True
     assert warnings == []
     for summary in summaries:
         assert np.isclose(sum(item.weight for item in summary.allocations), 1.0)
+        assert summary.hhi <= 1 / n_min_eff + 1e-6
 
 
-def test_user_weight_limits_disable_hhi_default() -> None:
+def test_user_weight_limits_are_combined_with_hhi() -> None:
     tickers = ["A", "B", "C", "D"]
     a = np.full(20, 1000.0)
     b = np.tile(np.array([[500.0, 100.0, 90.0, 80.0]]), (20, 1))
 
-    summaries, warnings, _n_min_eff, enforce_hhi = solve_optimizations(
+    summaries, warnings, n_min_eff = solve_optimizations(
         tickers=tickers,
         a=a,
         b=b,
@@ -102,14 +104,22 @@ def test_user_weight_limits_disable_hhi_default() -> None:
         cvar_limit_ratio=None,
         cvar_gamma=2.0,
         entropy_tau=0.0,
-        minimum_weights={"A": 0.9},
-        maximum_weights=None,
+        minimum_weights={"A": 0.2},
+        maximum_weights={"A": 0.5},
         solver="CLARABEL",
         per_cadence_contribution=100.0,
     )
 
-    assert enforce_hhi is False
     assert warnings == []
     target = next(summary for summary in summaries if summary.key == "target_return")
-    assert target.hhi > 1 / 3
-    assert target.allocations[0].weight >= 0.9
+    assert target.hhi <= 1 / n_min_eff + 1e-6
+    assert 0.2 <= target.allocations[0].weight <= 0.5
+
+
+def test_weight_limits_conflicting_with_hhi_are_rejected() -> None:
+    with pytest.raises(ValueError, match="conflict with the HHI diversification rule"):
+        diversified_baseline_weights(
+            ["A", "B", "C", "D"],
+            n_min_eff=3,
+            minimum_weights={"A": 0.9},
+        )

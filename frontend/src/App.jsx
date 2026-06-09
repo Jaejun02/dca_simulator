@@ -385,7 +385,7 @@ function DiagnosticsGrid({ diagnostics }) {
     ["Engine", diagnostics.scenario_engine.replace("_", " ")],
     ["Scenarios", diagnostics.scenario_count.toLocaleString()],
     ["Converged", diagnostics.scenario_converged ? "Yes" : "Max reached"],
-    ["Diversification", diagnostics.diversification_mode === "hhi_default" ? `HHI ${diagnostics.min_effective_assets}+` : "User limits"],
+    ["Diversification", `HHI ${diagnostics.min_effective_assets}+ assets`],
     ["Covariance shrink", formatPct(diagnostics.covariance_shrinkage)],
     ["Mean shrink", formatPct(diagnostics.mean_shrinkage_ratio)],
   ];
