@@ -1,12 +1,14 @@
 import {
   AlertTriangle,
   ArrowLeft,
-  Calculator,
   CircleHelp,
   ClipboardList,
   Pencil,
   Play,
+  Plus,
   RefreshCw,
+  SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -20,19 +22,12 @@ const fallbackDefaults = {
   date_mapping_policy: "nearest",
   cvar_alpha: 0.95,
   cvar_limit_ratio: null,
-  start_date: "2025-12-05",
-  objective_date: "2040-12-05",
+  start_date: todayIso(),
+  objective_date: addYearsIso(todayIso(), 15),
   initial_holdings: { SPY: 10000, AGG: 5000, VNQ: 2000 },
   cadence: 1,
   per_cadence_contribution: 1000,
-  minimum_weights: {
-    SPY: 0.083333,
-    AGG: 0.083333,
-    IEF: 0.083333,
-    TIP: 0.083333,
-    BNDX: 0.083333,
-    VNQ: 0.083333,
-  },
+  minimum_weights: null,
   maximum_weights: null,
   entropy_tau: 0,
   cvar_gamma: 2,
@@ -64,9 +59,7 @@ function App() {
     fetch(`${API_BASE}/api/defaults`)
       .then((response) => (response.ok ? response.json() : fallbackDefaults))
       .then((defaults) => {
-        if (mounted) {
-          setForm(defaultsToForm(defaults));
-        }
+        if (mounted) setForm(defaultsToForm(defaults));
       })
       .catch(() => {
         if (mounted) setForm(defaultsToForm(fallbackDefaults));
@@ -82,9 +75,11 @@ function App() {
   useEffect(() => {
     if (!run?.run_id || ["completed", "failed"].includes(run.status)) return undefined;
     const timer = window.setInterval(async () => {
-      const response = await fetch(`${API_BASE}/api/runs/${run.run_id}`);
-      if (response.ok) {
-        setRun(await response.json());
+      try {
+        const response = await fetch(`${API_BASE}/api/runs/${run.run_id}`);
+        if (response.ok) setRun(await response.json());
+      } catch {
+        // Keep the last status visible; the next poll can recover.
       }
     }, 1400);
     return () => window.clearInterval(timer);
@@ -146,7 +141,7 @@ function TopBar({ page, onBack }) {
     <header className="top-bar">
       <div>
         <h1>DCA Simulator</h1>
-        <p>Scenario-based contribution allocation</p>
+        <p>Contribution optimizer for long-horizon portfolio funding</p>
       </div>
       {page === "result" && (
         <button className="ghost-button" type="button" onClick={onBack}>
@@ -159,154 +154,170 @@ function TopBar({ page, onBack }) {
 }
 
 function InputPage({ form, setForm, onSubmit, loadingDefaults, submitError }) {
+  const [showAdvancedRisk, setShowAdvancedRisk] = useState(false);
   const horizon = useMemo(() => estimateHorizon(form.start_date, form.objective_date), [form.start_date, form.objective_date]);
+  const assetCount = form.portfolioRows.filter((row) => row.ticker.trim()).length;
 
   return (
     <form className="page-grid" onSubmit={onSubmit}>
-      <section className="panel form-panel">
-        <div className="panel-heading">
-          <ClipboardList size={20} />
-          <h2>Inputs</h2>
-          {loadingDefaults && <span className="muted">Loading defaults...</span>}
-        </div>
+      <div className="input-main">
+        <section className="panel form-section portfolio-section">
+          <div className="panel-heading split-heading">
+            <div>
+              <div className="heading-row">
+                <ClipboardList size={20} />
+                <h2>Portfolio</h2>
+              </div>
+              <p>Assets, existing holdings, and optional hard weight limits.</p>
+            </div>
+            {loadingDefaults && <span className="muted">Loading defaults...</span>}
+          </div>
+          <PortfolioTable rows={form.portfolioRows} setForm={setForm} />
+        </section>
 
-        <div className="section-title">Universe</div>
-        <Field
-          label="Tickers"
-          helper="Assets that receive new DCA contributions. Separate tickers with commas or line breaks."
-        >
-          <textarea
-            value={form.tickersText}
-            rows={3}
-            onChange={(event) => setFormField(setForm, "tickersText", event.target.value)}
-          />
-        </Field>
-        <div className="field-row">
-          <Field label="Market factor" helper="Broad market ticker used to preserve systemic stress months during cleaning.">
-            <input value={form.market_factor} onChange={(event) => setFormField(setForm, "market_factor", event.target.value)} />
-          </Field>
-          <Field label="Mapping policy" helper="How target contribution dates map to nearby trading days within a 4-day tolerance.">
-            <select value={form.date_mapping_policy} onChange={(event) => setFormField(setForm, "date_mapping_policy", event.target.value)}>
-              <option value="nearest">Nearest</option>
-              <option value="previous">Previous</option>
-              <option value="next">Next</option>
-            </select>
-          </Field>
-        </div>
-        <div className="field-row">
-          <Field label="Contribution date" helper="Monthly date rule used to sample historical prices into monthly returns.">
-            <select value={form.investment_date_rule} onChange={(event) => setFormField(setForm, "investment_date_rule", event.target.value)}>
-              <option value="business_month_start">Business month start</option>
-              <option value="business_month_end">Business month end</option>
-              <option value="date">Fixed date</option>
-            </select>
-          </Field>
-          {form.investment_date_rule === "date" && (
-            <Field label="Day" helper="Calendar day from 1 to 31; month ends are clipped automatically.">
+        <section className="panel form-section">
+          <div className="panel-heading">
+            <h2>Schedule</h2>
+          </div>
+          <div className="field-row">
+            <Field label="Start date" helper="First date of the forward DCA plan. Defaults to today.">
+              <input type="date" value={form.start_date} onChange={(event) => setFormField(setForm, "start_date", event.target.value)} />
+            </Field>
+            <Field label="Objective date" helper="End date used to calculate the simulation horizon. Defaults to 15 years from today.">
+              <input type="date" value={form.objective_date} onChange={(event) => setFormField(setForm, "objective_date", event.target.value)} />
+            </Field>
+          </div>
+          <div className="field-row">
+            <Field label="Cadence" helper="How often a contribution is made.">
+              <select value={form.cadence} onChange={(event) => setFormField(setForm, "cadence", event.target.value)}>
+                <option value="1">Monthly</option>
+                <option value="2">Every 2 months</option>
+                <option value="3">Quarterly</option>
+              </select>
+            </Field>
+            <Field label="Contribution" helper="Dollar amount invested at each cadence event.">
               <input
                 type="number"
                 min="1"
-                max="31"
-                value={form.investment_date ?? ""}
-                onChange={(event) => setFormField(setForm, "investment_date", event.target.value)}
+                step="1"
+                value={form.per_cadence_contribution}
+                onChange={(event) => setFormField(setForm, "per_cadence_contribution", event.target.value)}
               />
             </Field>
+          </div>
+        </section>
+
+        <section className="panel form-section">
+          <div className="panel-heading">
+            <h2>Market Data</h2>
+          </div>
+          <div className="field-row">
+            <Field label="Market factor" helper="Broad market ticker used to preserve systemic stress months during cleaning.">
+              <input value={form.market_factor} onChange={(event) => setFormField(setForm, "market_factor", event.target.value)} />
+            </Field>
+            <Field label="Contribution date" helper="Monthly date rule used to sample historical prices into monthly returns.">
+              <select value={form.investment_date_rule} onChange={(event) => setFormField(setForm, "investment_date_rule", event.target.value)}>
+                <option value="business_month_start">Business month start</option>
+                <option value="business_month_end">Business month end</option>
+                <option value="date">Fixed date</option>
+              </select>
+            </Field>
+          </div>
+          <div className="field-row">
+            {form.investment_date_rule === "date" && (
+              <Field label="Day" helper="Calendar day from 1 to 31; month ends are clipped automatically.">
+                <input
+                  type="number"
+                  min="1"
+                  max="31"
+                  value={form.investment_date ?? ""}
+                  onChange={(event) => setFormField(setForm, "investment_date", event.target.value)}
+                />
+              </Field>
+            )}
+            <Field label="Mapping policy" helper="How the chosen contribution date maps to nearby trading days within a 4-day tolerance.">
+              <select value={form.date_mapping_policy} onChange={(event) => setFormField(setForm, "date_mapping_policy", event.target.value)}>
+                <option value="nearest">Nearest</option>
+                <option value="previous">Previous</option>
+                <option value="next">Next</option>
+              </select>
+            </Field>
+          </div>
+        </section>
+
+        <section className="panel form-section">
+          <div className="panel-heading split-heading">
+            <div>
+              <div className="heading-row">
+                <SlidersHorizontal size={20} />
+                <h2>Risk Controls</h2>
+              </div>
+              <p>Tail-risk settings used by the optimizer.</p>
+            </div>
+          </div>
+          <div className="field-row">
+            <Field label="CVaR alpha" helper="Tail confidence level. Higher values focus the optimizer on rarer downside paths.">
+              <input type="number" min="0.8" max="0.99" step="0.01" value={form.cvar_alpha} onChange={(event) => setFormField(setForm, "cvar_alpha", event.target.value)} />
+            </Field>
+            <Field label="Max tail loss" helper="Optional CVaR loss cap. Enter 0.15 for a maximum 15% tail loss; leave blank for the mean-CVaR trade-off.">
+              <input
+                type="number"
+                min="0.01"
+                max="0.99"
+                step="0.01"
+                value={form.cvar_limit_ratio ?? ""}
+                onChange={(event) => setFormField(setForm, "cvar_limit_ratio", event.target.value)}
+                placeholder="blank"
+              />
+            </Field>
+          </div>
+          <button className="link-button" type="button" onClick={() => setShowAdvancedRisk((value) => !value)}>
+            {showAdvancedRisk ? "Hide" : "Show"} advanced risk controls
+          </button>
+          {showAdvancedRisk && (
+            <div className="advanced-grid">
+              <Field label="Loss aversion" helper="Gamma in the target-return objective. The documented default is 2.0.">
+                <input type="number" min="0.1" step="0.1" value={form.cvar_gamma} onChange={(event) => setFormField(setForm, "cvar_gamma", event.target.value)} />
+              </Field>
+              <Field label="Entropy tau" helper="Optional diversification regularizer. The documented default is 0.">
+                <input type="number" min="0" max="0.05" step="0.001" value={form.entropy_tau} onChange={(event) => setFormField(setForm, "entropy_tau", event.target.value)} />
+              </Field>
+              <Field label="Solver" helper="Preferred CVXPY solver. The backend falls back to compatible solvers when needed.">
+                <select value={form.solver} onChange={(event) => setFormField(setForm, "solver", event.target.value)}>
+                  <option value="CLARABEL">CLARABEL</option>
+                  <option value="ECOS">ECOS</option>
+                  <option value="SCS">SCS</option>
+                </select>
+              </Field>
+              <Field label="Random seed" helper="Controls scenario reproducibility for repeated runs.">
+                <input type="number" value={form.random_seed} onChange={(event) => setFormField(setForm, "random_seed", event.target.value)} />
+              </Field>
+            </div>
           )}
-        </div>
-
-        <div className="section-title">Schedule</div>
-        <div className="field-row">
-          <Field label="Start date" helper="First date of the forward DCA plan, not the historical data start.">
-            <input type="date" value={form.start_date} onChange={(event) => setFormField(setForm, "start_date", event.target.value)} />
-          </Field>
-          <Field label="Objective date" helper="End date used to calculate the simulation horizon in months.">
-            <input type="date" value={form.objective_date} onChange={(event) => setFormField(setForm, "objective_date", event.target.value)} />
-          </Field>
-        </div>
-        <div className="field-row">
-          <Field label="Cadence" helper="How often a contribution is made: monthly, every two months, or quarterly.">
-            <select value={form.cadence} onChange={(event) => setFormField(setForm, "cadence", event.target.value)}>
-              <option value="1">Monthly</option>
-              <option value="2">Every 2 months</option>
-              <option value="3">Quarterly</option>
-            </select>
-          </Field>
-          <Field label="Contribution" helper="Dollar amount invested at each cadence event.">
-            <input
-              type="number"
-              min="1"
-              step="1"
-              value={form.per_cadence_contribution}
-              onChange={(event) => setFormField(setForm, "per_cadence_contribution", event.target.value)}
-            />
-          </Field>
-        </div>
-
-        <div className="section-title">Risk Controls</div>
-        <div className="field-row">
-          <Field label="CVaR alpha" helper="Tail confidence level. Higher values focus the optimizer on rarer downside paths.">
-            <input type="number" min="0.8" max="0.99" step="0.01" value={form.cvar_alpha} onChange={(event) => setFormField(setForm, "cvar_alpha", event.target.value)} />
-          </Field>
-          <Field label="Max tail loss" helper="Optional CVaR loss cap. Enter 0.15 for a maximum 15% tail loss; leave blank for the mean-CVaR trade-off.">
-            <input
-              type="number"
-              min="0.01"
-              max="0.99"
-              step="0.01"
-              value={form.cvar_limit_ratio ?? ""}
-              onChange={(event) => setFormField(setForm, "cvar_limit_ratio", event.target.value)}
-              placeholder="blank"
-            />
-          </Field>
-        </div>
-        <div className="field-row">
-          <Field label="Loss aversion" helper="Gamma in the target-return objective. The documented default is 2.0.">
-            <input type="number" min="0.1" step="0.1" value={form.cvar_gamma} onChange={(event) => setFormField(setForm, "cvar_gamma", event.target.value)} />
-          </Field>
-          <Field label="Entropy tau" helper="Optional diversification regularizer. The documented default is 0.">
-            <input type="number" min="0" max="0.05" step="0.001" value={form.entropy_tau} onChange={(event) => setFormField(setForm, "entropy_tau", event.target.value)} />
-          </Field>
-          <Field label="Solver" helper="Preferred CVXPY solver. The backend falls back to compatible solvers when needed.">
-            <select value={form.solver} onChange={(event) => setFormField(setForm, "solver", event.target.value)}>
-              <option value="CLARABEL">CLARABEL</option>
-              <option value="ECOS">ECOS</option>
-              <option value="SCS">SCS</option>
-            </select>
-          </Field>
-        </div>
-
-        <div className="section-title">Portfolio</div>
-        <Field label="Initial holdings" helper="Current dollar holdings, formatted as TICKER: amount. Unknown tickers are rejected.">
-          <textarea value={form.initialHoldingsText} rows={3} onChange={(event) => setFormField(setForm, "initialHoldingsText", event.target.value)} />
-        </Field>
-        <div className="field-row">
-          <Field label="Minimum weights" helper="Optional decimal weights from 0 to 1, formatted as TICKER: weight.">
-            <textarea value={form.minimumWeightsText} rows={4} onChange={(event) => setFormField(setForm, "minimumWeightsText", event.target.value)} />
-          </Field>
-          <Field label="Maximum weights" helper="Optional decimal weights from 0 to 1, formatted as TICKER: weight.">
-            <textarea value={form.maximumWeightsText} rows={4} onChange={(event) => setFormField(setForm, "maximumWeightsText", event.target.value)} />
-          </Field>
-        </div>
-
-        {submitError && <div className="error-banner">{submitError}</div>}
-      </section>
+          {submitError && <div className="error-banner">{submitError}</div>}
+        </section>
+      </div>
 
       <aside className="panel summary-panel">
+        <div className="metric-block">
+          <span>Assets</span>
+          <strong>{assetCount}</strong>
+        </div>
         <div className="metric-block">
           <span>Horizon</span>
           <strong>{Number.isFinite(horizon) ? `${horizon} months` : "Check dates"}</strong>
         </div>
         <div className="metric-block">
-          <span>Scenario profile</span>
-          <strong>Documented full run</strong>
-        </div>
-        <div className="metric-block">
-          <span>Engine switch</span>
+          <span>Scenario engine</span>
           <strong>{Number.isFinite(horizon) && horizon <= 36 ? "Bootstrap" : "t-Copula"}</strong>
         </div>
         <div className="metric-block">
           <span>Contribution</span>
           <strong>{moneyFormatter.format(Number(form.per_cadence_contribution || 0))}</strong>
+        </div>
+        <div className="metric-block">
+          <span>Diversification</span>
+          <strong>HHI default</strong>
         </div>
         <button className="primary-button" type="submit">
           <Play size={18} />
@@ -314,6 +325,37 @@ function InputPage({ form, setForm, onSubmit, loadingDefaults, submitError }) {
         </button>
       </aside>
     </form>
+  );
+}
+
+function PortfolioTable({ rows, setForm }) {
+  return (
+    <div className="portfolio-table-wrap">
+      <div className="portfolio-table">
+        <div className="portfolio-head">
+          <span>Ticker</span>
+          <span>Initial holding</span>
+          <span>Min weight</span>
+          <span>Max weight</span>
+          <span />
+        </div>
+        {rows.map((row) => (
+          <div className="portfolio-row" key={row.id}>
+            <input aria-label="Ticker" value={row.ticker} onChange={(event) => setPortfolioRow(setForm, row.id, "ticker", event.target.value)} />
+            <input aria-label="Initial holding" type="number" min="0" step="1" value={row.holding} onChange={(event) => setPortfolioRow(setForm, row.id, "holding", event.target.value)} />
+            <input aria-label="Minimum weight" type="number" min="0" max="1" step="0.01" value={row.minWeight} onChange={(event) => setPortfolioRow(setForm, row.id, "minWeight", event.target.value)} />
+            <input aria-label="Maximum weight" type="number" min="0" max="1" step="0.01" value={row.maxWeight} onChange={(event) => setPortfolioRow(setForm, row.id, "maxWeight", event.target.value)} />
+            <button className="icon-button" type="button" title="Remove asset" onClick={() => removePortfolioRow(setForm, row.id)} disabled={rows.length <= 1}>
+              <Trash2 size={16} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <button className="ghost-button add-asset-button" type="button" onClick={() => addPortfolioRow(setForm)}>
+        <Plus size={16} />
+        Add asset
+      </button>
+    </div>
   );
 }
 
@@ -521,22 +563,54 @@ function setFormField(setForm, field, value) {
   setForm((current) => ({ ...current, [field]: value }));
 }
 
+function setPortfolioRow(setForm, id, field, value) {
+  setForm((current) => ({
+    ...current,
+    portfolioRows: current.portfolioRows.map((row) => (row.id === id ? { ...row, [field]: value } : row)),
+  }));
+}
+
+function addPortfolioRow(setForm) {
+  setForm((current) => ({
+    ...current,
+    portfolioRows: [
+      ...current.portfolioRows,
+      { id: `asset-${Date.now()}`, ticker: "", holding: "", minWeight: "", maxWeight: "" },
+    ],
+  }));
+}
+
+function removePortfolioRow(setForm, id) {
+  setForm((current) => ({
+    ...current,
+    portfolioRows: current.portfolioRows.length > 1 ? current.portfolioRows.filter((row) => row.id !== id) : current.portfolioRows,
+  }));
+}
+
 function defaultsToForm(defaults) {
   return {
     ...defaults,
-    tickersText: (defaults.tickers || []).join(", "),
     investment_date: defaults.investment_date ?? "",
     cvar_limit_ratio: defaults.cvar_limit_ratio ?? "",
-    initialHoldingsText: mapToText(defaults.initial_holdings),
-    minimumWeightsText: mapToText(defaults.minimum_weights),
-    maximumWeightsText: mapToText(defaults.maximum_weights),
+    portfolioRows: portfolioRowsFromInput(defaults),
   };
 }
 
+function portfolioRowsFromInput(input) {
+  const tickers = input.tickers?.length ? input.tickers : [""];
+  return tickers.map((ticker, index) => ({
+    id: `${ticker || "asset"}-${index}`,
+    ticker,
+    holding: input.initial_holdings?.[ticker] ?? "",
+    minWeight: input.minimum_weights?.[ticker] ?? "",
+    maxWeight: input.maximum_weights?.[ticker] ?? "",
+  }));
+}
+
 function formToPayload(form) {
-  const tickers = parseTickers(form.tickersText);
+  const portfolio = portfolioRowsToPayload(form.portfolioRows);
   const payload = {
-    tickers,
+    tickers: portfolio.tickers,
     market_factor: form.market_factor.trim().toUpperCase(),
     investment_date_rule: form.investment_date_rule,
     investment_date:
@@ -546,11 +620,11 @@ function formToPayload(form) {
     cvar_limit_ratio: optionalNumber(form.cvar_limit_ratio),
     start_date: form.start_date,
     objective_date: form.objective_date,
-    initial_holdings: parseMap(form.initialHoldingsText, "initial holdings"),
+    initial_holdings: portfolio.initial_holdings,
     cadence: Number(form.cadence),
     per_cadence_contribution: requiredNumber(form.per_cadence_contribution, "Contribution"),
-    minimum_weights: parseMap(form.minimumWeightsText, "minimum weights"),
-    maximum_weights: parseMap(form.maximumWeightsText, "maximum weights"),
+    minimum_weights: portfolio.minimum_weights,
+    maximum_weights: portfolio.maximum_weights,
     entropy_tau: requiredNumber(form.entropy_tau, "Entropy tau"),
     cvar_gamma: requiredNumber(form.cvar_gamma, "Loss aversion"),
     random_seed: Number(form.random_seed || 42),
@@ -560,31 +634,40 @@ function formToPayload(form) {
   return payload;
 }
 
-function parseTickers(text) {
-  const tickers = text
-    .split(/[,\n]/)
-    .map((part) => part.trim().toUpperCase())
-    .filter(Boolean);
-  if (!tickers.length) throw new Error("At least one ticker is required.");
-  return Array.from(new Set(tickers));
+function portfolioRowsToPayload(rows) {
+  const tickers = [];
+  const seen = new Set();
+  const initial_holdings = {};
+  const minimum_weights = {};
+  const maximum_weights = {};
+  for (const row of rows) {
+    const ticker = row.ticker.trim().toUpperCase();
+    if (!ticker) continue;
+    if (seen.has(ticker)) throw new Error(`Duplicate ticker: ${ticker}`);
+    seen.add(ticker);
+    tickers.push(ticker);
+    assignOptionalNumber(initial_holdings, ticker, row.holding, `initial holding for ${ticker}`);
+    assignOptionalNumber(minimum_weights, ticker, row.minWeight, `minimum weight for ${ticker}`);
+    assignOptionalNumber(maximum_weights, ticker, row.maxWeight, `maximum weight for ${ticker}`);
+  }
+  if (!tickers.length) throw new Error("At least one portfolio ticker is required.");
+  return {
+    tickers,
+    initial_holdings: objectOrNull(initial_holdings),
+    minimum_weights: objectOrNull(minimum_weights),
+    maximum_weights: objectOrNull(maximum_weights),
+  };
 }
 
-function parseMap(text, label) {
-  if (!text?.trim()) return null;
-  const result = {};
-  const entries = text.split(/[,\n]/).map((part) => part.trim()).filter(Boolean);
-  for (const entry of entries) {
-    const [rawTicker, rawValue] = entry.split(/[:=]/).map((part) => part?.trim());
-    if (!rawTicker || rawValue === undefined) {
-      throw new Error(`Use TICKER: value format for ${label}.`);
-    }
-    const value = Number(rawValue.replace(/[$,%]/g, ""));
-    if (!Number.isFinite(value) || value < 0) {
-      throw new Error(`Invalid value for ${rawTicker} in ${label}.`);
-    }
-    result[rawTicker.toUpperCase()] = value;
-  }
-  return Object.keys(result).length ? result : null;
+function assignOptionalNumber(target, key, value, label) {
+  if (value === null || value === undefined || value === "") return;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${label} must be a non-negative number.`);
+  target[key] = parsed;
+}
+
+function objectOrNull(value) {
+  return Object.keys(value).length ? value : null;
 }
 
 function mapToText(value) {
@@ -615,6 +698,16 @@ function estimateHorizon(startValue, endValue) {
   const shifted = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + months, start.getUTCDate()));
   if (shifted > end) months -= 1;
   return months;
+}
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function addYearsIso(dateValue, years) {
+  const date = new Date(dateValue);
+  date.setUTCFullYear(date.getUTCFullYear() + years);
+  return date.toISOString().slice(0, 10);
 }
 
 function formatPct(value) {
