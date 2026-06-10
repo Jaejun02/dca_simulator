@@ -12,6 +12,18 @@ DateMappingPolicy = Literal["nearest", "previous", "next"]
 RunState = Literal["pending", "running", "completed", "failed"]
 
 
+def default_start_date() -> date:
+    return date.today()
+
+
+def default_objective_date() -> date:
+    today = default_start_date()
+    try:
+        return today.replace(year=today.year + 15)
+    except ValueError:
+        return today.replace(year=today.year + 15, day=28)
+
+
 class SimulationInput(BaseModel):
     tickers: list[str] = Field(default_factory=lambda: list(DEFAULT_TICKERS), min_length=1)
     market_factor: str = DEFAULT_MARKET_FACTOR
@@ -25,8 +37,8 @@ class SimulationInput(BaseModel):
         lt=1.0,
         description="Optional maximum tail-loss fraction. Use 0.15 for a 15% CVaR loss limit.",
     )
-    start_date: date = date(2025, 12, 5)
-    objective_date: date = date(2040, 12, 5)
+    start_date: date = Field(default_factory=default_start_date)
+    objective_date: date = Field(default_factory=default_objective_date)
     initial_holdings: dict[str, float] | None = None
     cadence: Literal[1, 2, 3] = 1
     per_cadence_contribution: float = Field(default=1000.0, gt=0.0)

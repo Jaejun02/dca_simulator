@@ -58,6 +58,23 @@ def test_yfinance_missing_adjusted_close_raises() -> None:
         client.download_adjusted_prices(["SPY"])
 
 
+def test_yfinance_download_uses_non_repair_path_first() -> None:
+    calls: list[bool] = []
+    raw = pd.DataFrame({"Adj Close": [1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=2))
+
+    def download(*_args, **kwargs):
+        calls.append(kwargs["repair"])
+        return raw
+
+    client = YFinanceClient(download_func=download, retries=0)
+
+    prices, warnings = client.download_adjusted_prices(["SPY"])
+
+    assert calls == [False]
+    assert prices["SPY"].tolist() == [1.0, 2.0]
+    assert warnings == []
+
+
 def test_yfinance_partial_missing_ticker_raises() -> None:
     columns = pd.MultiIndex.from_product([["Adj Close"], ["SPY"]])
     raw = pd.DataFrame([[100.0], [101.0]], columns=columns, index=pd.date_range("2024-01-01", periods=2))
@@ -78,4 +95,3 @@ def test_market_cap_fallback_warns() -> None:
 
     assert caps.tolist() == [1000.0, 0.0]
     assert any("AGG" in warning for warning in warnings)
-

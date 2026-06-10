@@ -47,23 +47,32 @@ class YFinanceClient:
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
             try:
-                raw = self._download(
-                    expected,
-                    period="max",
-                    interval="1d",
-                    auto_adjust=False,
-                    progress=False,
-                    threads=True,
-                    repair=True,
-                )
+                raw = self._download_prices(expected, repair=False)
                 prices = _extract_adjusted_close(raw, expected)
                 return prices, []
             except Exception as exc:  # noqa: BLE001 - yfinance raises many exception shapes.
                 last_error = exc
+                try:
+                    raw = self._download_prices(expected, repair=True)
+                    prices = _extract_adjusted_close(raw, expected)
+                    return prices, ["Primary yfinance download failed; used yfinance repair mode fallback."]
+                except Exception as repair_exc:  # noqa: BLE001 - keep the original retry loop simple.
+                    last_error = repair_exc
                 if attempt < self.retries:
                     time.sleep(self.retry_delay_seconds)
         detail = str(last_error) if last_error else "Unknown yfinance error."
         raise DataDownloadError(f"Unable to download adjusted price data from yfinance: {detail}")
+
+    def _download_prices(self, tickers: list[str], repair: bool) -> pd.DataFrame:
+        return self._download(
+            tickers,
+            period="max",
+            interval="1d",
+            auto_adjust=False,
+            progress=False,
+            threads=True,
+            repair=repair,
+        )
 
     def market_caps(self, tickers: list[str]) -> tuple[np.ndarray, list[str]]:
         caps: list[float] = []
@@ -223,4 +232,3 @@ def monthly_prices_from_daily(
     if monthly_prices.shape[0] < 61:
         raise DataDownloadError("Not enough continuous monthly data after processing; at least 61 months are required.")
     return monthly_prices
-
