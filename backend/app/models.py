@@ -112,7 +112,7 @@ class SimulationInput(BaseModel):
                 raise ValueError(f"Unknown tickers in {label}: {', '.join(unknown)}")
         if self.minimum_weights and sum(self.minimum_weights.values()) > 1.0 + 1e-9:
             raise ValueError("Minimum weights cannot sum above 100%.")
-        if self.maximum_weights and sum(self.maximum_weights.values()) < 1.0 - 1e-9:
+        if self.maximum_weights and sum(self.maximum_weights.get(ticker, 1.0) for ticker in self.tickers) < 1.0 - 1e-9:
             raise ValueError("Maximum weights must allow weights to sum to 100%.")
         if self.minimum_weights and self.maximum_weights:
             for ticker in known:

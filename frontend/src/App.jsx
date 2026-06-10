@@ -161,6 +161,12 @@ function InputPage({ form, setForm, onSubmit, loadingDefaults, submitError }) {
   return (
     <form className="page-grid" onSubmit={onSubmit}>
       <div className="input-main">
+        {submitError && (
+          <div className="error-banner form-error-banner" role="alert">
+            <AlertTriangle size={18} />
+            <span>{submitError}</span>
+          </div>
+        )}
         <section className="panel form-section portfolio-section">
           <div className="panel-heading split-heading">
             <div>
@@ -294,7 +300,6 @@ function InputPage({ form, setForm, onSubmit, loadingDefaults, submitError }) {
               </Field>
             </div>
           )}
-          {submitError && <div className="error-banner">{submitError}</div>}
         </section>
       </div>
 
@@ -716,9 +721,15 @@ function formatPct(value) {
 
 function validationMessage(body) {
   if (Array.isArray(body?.detail)) {
-    return body.detail.map((item) => `${item.loc?.slice(-1)[0] ?? "field"}: ${item.msg}`).join(" ");
+    return body.detail.map(formatValidationItem).join(" ");
   }
   return body?.detail || "The request could not be submitted.";
+}
+
+function formatValidationItem(item) {
+  const field = item.loc?.slice(-1)[0] ?? "input";
+  const message = String(item.msg || "Invalid value.").replace(/^Value error,\s*/i, "");
+  return field === "body" ? message : `${field}: ${message}`;
 }
 
 export default App;

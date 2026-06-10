@@ -353,6 +353,10 @@ select:focus {
   padding: 12px;
 }
 
+.form-error-banner {
+  margin-top: 0;
+}
+
 .warning-list {
   display: grid;
   gap: 8px;

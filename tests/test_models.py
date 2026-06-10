@@ -19,3 +19,11 @@ def test_weight_cap_sum_infeasibility_is_validated_before_solving() -> None:
             maximum_weights={"AAA": 0.4, "BBB": 0.4},
         )
 
+
+def test_partial_max_weight_caps_leave_unspecified_assets_uncapped() -> None:
+    request = SimulationInput(
+        tickers=["AAA", "BBB", "CCC"],
+        maximum_weights={"AAA": 0.3},
+    )
+
+    assert request.maximum_weights == {"AAA": 0.3}
