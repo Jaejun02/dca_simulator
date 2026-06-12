@@ -451,14 +451,23 @@ function DiagnosticsGrid({ diagnostics }) {
 function Warnings({ warnings }) {
   if (!warnings?.length) return null;
   return (
-    <div className="warning-list">
-      {warnings.map((warning) => (
-        <div className="warning-item" key={warning}>
+    <section className="warning-panel" aria-label="Run warnings">
+      <div className="warning-heading">
+        <div>
           <AlertTriangle size={16} />
-          <span>{warning}</span>
+          <strong>Warnings</strong>
         </div>
-      ))}
-    </div>
+        <span>{warnings.length}</span>
+      </div>
+      <div className="warning-scroll">
+        {warnings.map((warning) => (
+          <div className="warning-item" key={warning}>
+            <AlertTriangle size={16} />
+            <span>{warning}</span>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -472,7 +481,14 @@ function AllocationCard({ optimization }) {
             {optimization.status || "summary"} {optimization.solver_used ? `via ${optimization.solver_used}` : ""}
           </p>
         </div>
-        <span className="effective-assets">{optimization.effective_assets.toFixed(2)} eff.</span>
+        <span
+          className="effective-assets"
+          tabIndex="0"
+          title="Effective assets is 1 divided by HHI. Higher values mean the allocation is spread more evenly; for example, 4.00 eff. behaves like four equally weighted assets."
+        >
+          {optimization.effective_assets.toFixed(2)} eff.
+          <CircleHelp size={13} />
+        </span>
       </div>
       <div className="stat-strip">
         <Stat label="Mean wealth" value={moneyFormatter.format(optimization.stats.mean_terminal_wealth)} />
