@@ -95,3 +95,16 @@ def test_market_cap_fallback_warns() -> None:
 
     assert caps.tolist() == [1000.0, 0.0]
     assert any("AGG" in warning for warning in warnings)
+
+
+def test_market_caps_use_fund_assets_for_etfs() -> None:
+    class Ticker:
+        def __init__(self, ticker: str) -> None:
+            self.info = {"marketCap": None, "totalAssets": 5000 if ticker == "SPY" else 3000}
+
+    client = YFinanceClient(ticker_factory=Ticker)
+
+    caps, warnings = client.market_caps(["SPY", "AGG"])
+
+    assert caps.tolist() == [5000.0, 3000.0]
+    assert warnings == []

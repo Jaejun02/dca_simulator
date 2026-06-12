@@ -81,12 +81,11 @@ class YFinanceClient:
             cap = 0.0
             try:
                 info = getattr(self._ticker_factory(ticker), "info", {}) or {}
-                raw_cap = info.get("marketCap", 0)
-                cap = float(raw_cap) if pd.notna(raw_cap) and float(raw_cap) > 0 else 0.0
+                cap = _first_positive_number(info, ("marketCap", "totalAssets", "netAssets", "totalNetAssets"))
             except Exception:  # noqa: BLE001 - missing metadata should not stop simulation.
                 cap = 0.0
             if cap <= 0:
-                warnings.append(f"Market capitalization was unavailable for {ticker}; using fallback weighting.")
+                warnings.append(f"Market capitalization or fund assets were unavailable for {ticker}; using fallback weighting.")
             caps.append(cap)
         return np.asarray(caps, dtype=float), warnings
 
@@ -121,6 +120,18 @@ def _dedupe(tickers: list[str]) -> list[str]:
             seen.add(normalized)
             result.append(normalized)
     return result
+
+
+def _first_positive_number(info: dict[str, object], keys: tuple[str, ...]) -> float:
+    for key in keys:
+        raw_value = info.get(key)
+        try:
+            value = float(raw_value) if pd.notna(raw_value) else 0.0
+        except (TypeError, ValueError):
+            value = 0.0
+        if value > 0:
+            return value
+    return 0.0
 
 
 def _extract_adjusted_close(raw: pd.DataFrame, expected_tickers: list[str]) -> pd.DataFrame:
