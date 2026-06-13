@@ -15,6 +15,17 @@ class OptimizationResult:
     used_fallback: bool = False
 
 
+class OptimizationStatusError(cp.SolverError):
+    def __init__(self, solver_name: str, status: str) -> None:
+        self.solver_name = solver_name
+        self.status = status
+        super().__init__(f"solver {solver_name} returned status {status}")
+
+
+class NoCompatibleSolverError(cp.SolverError):
+    pass
+
+
 def min_effective_assets(asset_count: int) -> int:
     return min(max(3, int(np.ceil(asset_count / 2))), asset_count)
 
@@ -187,8 +198,11 @@ def diversified_baseline_weights(
     )
     try:
         solve_cvxpy_problem(problem, solver="CLARABEL")
-    except Exception as exc:
-        raise ValueError("Weight constraints are infeasible before optimization.") from exc
+    except OptimizationStatusError as exc:
+        raise ValueError(
+            "Weight constraints are infeasible before optimization "
+            f"(solver {exc.solver_name} status: {exc.status})."
+        ) from exc
     if weights.value is None:
         raise ValueError("Weight constraints are infeasible before optimization.")
     baseline = np.asarray(weights.value, dtype=float).flatten()
@@ -303,6 +317,7 @@ def solve_cvxpy_problem(problem: cp.Problem, solver: str = "CLARABEL", max_iter:
     fallback_solvers = [preferred] + [name for name in ("CLARABEL", "ECOS", "SCS") if name != preferred]
     installed = set(cp.installed_solvers())
     last_error: Exception | None = None
+    last_status: tuple[str, str] | None = None
     for solver_name in fallback_solvers:
         if solver_name not in installed:
             continue
@@ -318,9 +333,16 @@ def solve_cvxpy_problem(problem: cp.Problem, solver: str = "CLARABEL", max_iter:
             continue
         if problem.status in {cp.OPTIMAL, cp.OPTIMAL_INACCURATE}:
             return float(result), solver_name
+        last_status = (solver_name, str(problem.status or "unknown"))
+    if last_status is not None:
+        solver_name, status = last_status
+        raise OptimizationStatusError(solver_name=solver_name, status=status)
     if last_error is not None:
         raise last_error
-    raise cp.SolverError("No compatible CVXPY solver is installed.")
+    raise NoCompatibleSolverError(
+        "No compatible CVXPY solver is installed. "
+        f"Tried {', '.join(fallback_solvers)}; installed solvers are {', '.join(sorted(installed)) or 'none'}."
+    )
 
 
 def _constraints(
@@ -387,14 +409,22 @@ def _safe_optimize(
             _warn_if_cvar_cap_fallback(cvar_cap, warnings)
             return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
         return result
-    except Exception as exc:  # noqa: BLE001 - UI should receive a fallback, not a blank result.
+    except OptimizationStatusError as exc:
         if cvar_cap is not None and key == "target_return":
             warnings.append(
-                f"{_optimization_label(key)} optimization failed while applying the requested CVaR limit ({exc}); "
-                "using benchmark fallback."
+                "Target Return optimization could not satisfy the requested CVaR limit with the current assets "
+                f"and constraints (solver {exc.solver_name} status: {exc.status}); using benchmark fallback."
             )
         else:
-            warnings.append(f"{_optimization_label(key)} optimization failed ({exc}); using benchmark fallback.")
+            warnings.append(
+                f"{_optimization_label(key)} optimization did not find a feasible optimum under the current "
+                f"weight and diversification constraints (solver {exc.solver_name} status: {exc.status}); "
+                "using benchmark fallback."
+            )
+        _warn_if_cvar_cap_fallback(cvar_cap, warnings)
+        return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
+    except Exception as exc:  # noqa: BLE001 - UI should receive a fallback, not a blank result.
+        warnings.append(f"{_optimization_label(key)} optimization failed ({exc}); using benchmark fallback.")
         _warn_if_cvar_cap_fallback(cvar_cap, warnings)
         return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import cvxpy as cp
 import numpy as np
 import pandas as pd
 
@@ -306,13 +307,17 @@ def test_target_return_can_keep_higher_cvar_than_benchmark_with_warning() -> Non
     assert any("Target Return has higher tail loss than the benchmark" in warning for warning in warnings)
 
 
-def test_hard_cvar_cap_fallback_warning_is_explicit(monkeypatch) -> None:
-    def failing_target(*_args, **_kwargs) -> optimization.OptimizationResult:
-        raise RuntimeError("cap infeasible")
+def test_solve_cvxpy_problem_reports_infeasible_status() -> None:
+    x = cp.Variable()
+    problem = cp.Problem(cp.Minimize(x), [x >= 1.0, x <= 0.0])
 
-    monkeypatch.setattr(optimization, "maximize_cvar_weights", failing_target)
+    with pytest.raises(optimization.OptimizationStatusError, match="infeasible"):
+        optimization.solve_cvxpy_problem(problem, solver="CLARABEL")
+
+
+def test_hard_cvar_cap_fallback_warning_is_explicit() -> None:
     tickers = ["A", "B", "C", "D"]
-    a = np.full(30, 1000.0)
+    a = np.zeros(30)
     b = np.full((30, 4), 100.0)
 
     summaries, warnings, _n_min_eff = solve_optimizations(
@@ -320,8 +325,8 @@ def test_hard_cvar_cap_fallback_warning_is_explicit(monkeypatch) -> None:
         a=a,
         b=b,
         cvar_alpha=0.9,
-        capital_base=1400.0,
-        cvar_limit_ratio=0.1,
+        capital_base=1000.0,
+        cvar_limit_ratio=0.05,
         cvar_gamma=2.0,
         entropy_tau=0.0,
         minimum_weights=None,
@@ -333,8 +338,9 @@ def test_hard_cvar_cap_fallback_warning_is_explicit(monkeypatch) -> None:
 
     target = next(summary for summary in summaries if summary.key == "target_return")
     assert target.used_fallback is True
-    assert any("requested CVaR limit" in warning for warning in warnings)
+    assert any("could not satisfy the requested CVaR limit" in warning for warning in warnings)
     assert any("Fallback allocation may not satisfy the requested CVaR limit" in warning for warning in warnings)
+    assert not any("No compatible CVXPY solver" in warning for warning in warnings)
 
 
 def test_high_alpha_runs_initial_batch_even_above_max_scenarios(monkeypatch) -> None:
