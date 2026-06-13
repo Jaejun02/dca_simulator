@@ -62,6 +62,7 @@ def run_simulation(
         request.entropy_tau,
         request.minimum_weights,
         request.maximum_weights,
+        request.min_effective_assets,
         request.solver,
         request.per_cadence_contribution,
     )

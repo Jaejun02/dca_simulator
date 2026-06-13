@@ -27,3 +27,11 @@ def test_partial_max_weight_caps_leave_unspecified_assets_uncapped() -> None:
     )
 
     assert request.maximum_weights == {"AAA": 0.3}
+
+
+def test_min_effective_assets_override_validation() -> None:
+    assert SimulationInput(tickers=["AAA", "BBB", "CCC"]).min_effective_assets is None
+    assert SimulationInput(tickers=["AAA", "BBB", "CCC"], min_effective_assets=2).min_effective_assets == 2
+
+    with pytest.raises(ValidationError, match="Minimum effective assets cannot exceed"):
+        SimulationInput(tickers=["AAA", "BBB", "CCC"], min_effective_assets=4)

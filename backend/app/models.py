@@ -44,6 +44,7 @@ class SimulationInput(BaseModel):
     per_cadence_contribution: float = Field(default=1000.0, gt=0.0)
     minimum_weights: dict[str, float] | None = None
     maximum_weights: dict[str, float] | None = None
+    min_effective_assets: int | None = Field(default=None, ge=1)
     entropy_tau: float = Field(default=0.0, ge=0.0, le=0.05)
     cvar_gamma: float = Field(default=2.0, gt=0.0)
     random_seed: int = RANDOM_SEED
@@ -120,6 +121,8 @@ class SimulationInput(BaseModel):
                 max_weight = self.maximum_weights.get(ticker, 1.0)
                 if min_weight > max_weight:
                     raise ValueError(f"Minimum weight exceeds maximum weight for {ticker}.")
+        if self.min_effective_assets is not None and self.min_effective_assets > len(self.tickers):
+            raise ValueError("Minimum effective assets cannot exceed the number of tickers.")
         return self
 
 

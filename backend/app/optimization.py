@@ -30,10 +30,11 @@ def solve_optimizations(
     entropy_tau: float,
     minimum_weights: dict[str, float] | None,
     maximum_weights: dict[str, float] | None,
+    requested_min_effective_assets: int | None,
     solver: str,
     per_cadence_contribution: float,
 ) -> tuple[list[OptimizationSummary], list[str], int]:
-    n_min_eff = min_effective_assets(len(tickers))
+    n_min_eff = requested_min_effective_assets or min_effective_assets(len(tickers))
     warnings: list[str] = []
     benchmark_weights = diversified_baseline_weights(tickers, n_min_eff, minimum_weights, maximum_weights)
     benchmark = _summary(

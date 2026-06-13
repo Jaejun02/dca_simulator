@@ -29,6 +29,7 @@ const fallbackDefaults = {
   per_cadence_contribution: 1000,
   minimum_weights: null,
   maximum_weights: null,
+  min_effective_assets: null,
   entropy_tau: 0,
   cvar_gamma: 2,
   random_seed: 42,
@@ -287,6 +288,17 @@ function InputPage({ form, setForm, onSubmit, loadingDefaults, submitError }) {
               </Field>
               <Field label="Entropy tau" helper="Optional diversification regularizer. The documented default is 0.">
                 <input type="number" min="0" max="0.05" step="0.001" value={form.entropy_tau} onChange={(event) => setFormField(setForm, "entropy_tau", event.target.value)} />
+              </Field>
+              <Field label="Minimum effective assets" helper="Blank uses the automatic HHI floor. Lower values allow more concentration; higher values force broader contribution weights.">
+                <input
+                  type="number"
+                  min="1"
+                  max={assetCount || 1}
+                  step="1"
+                  value={form.min_effective_assets ?? ""}
+                  onChange={(event) => setFormField(setForm, "min_effective_assets", event.target.value)}
+                  placeholder="Auto"
+                />
               </Field>
               <Field label="Solver" helper="Preferred CVXPY solver. The backend falls back to compatible solvers when needed.">
                 <select value={form.solver} onChange={(event) => setFormField(setForm, "solver", event.target.value)}>
@@ -551,6 +563,10 @@ function InputReview({ input }) {
         <dt>Maximum weights</dt>
         <dd>{mapToText(input.maximum_weights) || "None"}</dd>
       </div>
+      <div>
+        <dt>Minimum effective assets</dt>
+        <dd>{input.min_effective_assets ?? "Auto"}</dd>
+      </div>
     </dl>
   );
 }
@@ -646,6 +662,7 @@ function formToPayload(form) {
     per_cadence_contribution: requiredNumber(form.per_cadence_contribution, "Contribution"),
     minimum_weights: portfolio.minimum_weights,
     maximum_weights: portfolio.maximum_weights,
+    min_effective_assets: optionalNumber(form.min_effective_assets),
     entropy_tau: requiredNumber(form.entropy_tau, "Entropy tau"),
     cvar_gamma: requiredNumber(form.cvar_gamma, "Loss aversion"),
     random_seed: Number(form.random_seed || 42),

@@ -111,6 +111,7 @@ def test_solve_optimizations_returns_three_summaries() -> None:
         entropy_tau=0.0,
         minimum_weights=None,
         maximum_weights=None,
+        requested_min_effective_assets=None,
         solver="CLARABEL",
         per_cadence_contribution=100.0,
     )
@@ -139,6 +140,7 @@ def test_user_weight_limits_are_combined_with_hhi() -> None:
         entropy_tau=0.0,
         minimum_weights={"A": 0.2},
         maximum_weights={"A": 0.5},
+        requested_min_effective_assets=None,
         solver="CLARABEL",
         per_cadence_contribution=100.0,
     )
@@ -147,6 +149,53 @@ def test_user_weight_limits_are_combined_with_hhi() -> None:
     target = next(summary for summary in summaries if summary.key == "target_return")
     assert target.hhi <= 1 / n_min_eff + 1e-6
     assert 0.2 <= target.allocations[0].weight <= 0.5
+
+
+def test_min_effective_assets_override_relaxes_three_asset_hhi() -> None:
+    tickers = ["A", "B", "C"]
+    a = np.zeros(40)
+    b = np.tile(np.array([[1000.0, 100.0, 100.0]]), (40, 1))
+
+    default_summaries, default_warnings, default_n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.8,
+        capital_base=1000.0,
+        cvar_limit_ratio=None,
+        cvar_gamma=0.5,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        requested_min_effective_assets=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+    override_summaries, override_warnings, override_n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.8,
+        capital_base=1000.0,
+        cvar_limit_ratio=None,
+        cvar_gamma=0.5,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        requested_min_effective_assets=2,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    default_target = next(summary for summary in default_summaries if summary.key == "target_return")
+    override_target = next(summary for summary in override_summaries if summary.key == "target_return")
+    assert default_warnings == []
+    assert override_warnings == []
+    assert default_n_min_eff == 3
+    assert override_n_min_eff == 2
+    assert np.allclose([item.weight for item in default_target.allocations], np.full(3, 1 / 3), atol=1e-5)
+    assert override_target.allocations[0].weight > 0.45
+    assert override_target.hhi <= 1 / override_n_min_eff + 1e-6
 
 
 def test_unconstrained_minimum_risk_falls_back_if_cvar_is_worse_than_benchmark(monkeypatch) -> None:
@@ -175,6 +224,7 @@ def test_unconstrained_minimum_risk_falls_back_if_cvar_is_worse_than_benchmark(m
         entropy_tau=0.0,
         minimum_weights=None,
         maximum_weights=None,
+        requested_min_effective_assets=None,
         solver="CLARABEL",
         per_cadence_contribution=100.0,
     )
@@ -212,6 +262,7 @@ def test_minimum_risk_with_cvar_limit_does_not_apply_benchmark_fallback(monkeypa
         entropy_tau=0.0,
         minimum_weights=None,
         maximum_weights=None,
+        requested_min_effective_assets=None,
         solver="CLARABEL",
         per_cadence_contribution=100.0,
     )
@@ -243,6 +294,7 @@ def test_target_return_can_keep_higher_cvar_than_benchmark_with_warning() -> Non
         entropy_tau=0.0,
         minimum_weights=None,
         maximum_weights=None,
+        requested_min_effective_assets=None,
         solver="CLARABEL",
         per_cadence_contribution=100.0,
     )
@@ -274,6 +326,7 @@ def test_hard_cvar_cap_fallback_warning_is_explicit(monkeypatch) -> None:
         entropy_tau=0.0,
         minimum_weights=None,
         maximum_weights=None,
+        requested_min_effective_assets=None,
         solver="CLARABEL",
         per_cadence_contribution=100.0,
     )
