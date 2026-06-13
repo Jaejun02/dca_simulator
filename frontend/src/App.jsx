@@ -493,14 +493,17 @@ function AllocationCard({ optimization }) {
             {optimization.status || "summary"} {optimization.solver_used ? `via ${optimization.solver_used}` : ""}
           </p>
         </div>
-        <span
-          className="effective-assets"
-          tabIndex="0"
-          title="Effective assets is 1 divided by HHI. Higher values mean the allocation is spread more evenly; for example, 4.00 eff. behaves like four equally weighted assets."
-        >
-          {optimization.effective_assets.toFixed(2)} eff.
-          <CircleHelp size={13} />
-        </span>
+        <div className="allocation-badges">
+          <CvarLimitBadge optimization={optimization} />
+          <span
+            className="effective-assets"
+            tabIndex="0"
+            title="Effective assets is 1 divided by HHI. Higher values mean the allocation is spread more evenly; for example, 4.00 eff. behaves like four equally weighted assets."
+          >
+            {optimization.effective_assets.toFixed(2)} eff.
+            <CircleHelp size={13} />
+          </span>
+        </div>
       </div>
       <div className="stat-strip">
         <Stat label="Mean wealth" value={moneyFormatter.format(optimization.stats.mean_terminal_wealth)} />
@@ -520,6 +523,20 @@ function AllocationCard({ optimization }) {
         ))}
       </div>
     </article>
+  );
+}
+
+function CvarLimitBadge({ optimization }) {
+  if (optimization.cvar_limit_satisfied == null) return null;
+  const met = Boolean(optimization.cvar_limit_satisfied);
+  const limit = optimization.cvar_limit_tail_wealth;
+  const title = Number.isFinite(limit)
+    ? `Required worst-tail wealth: ${moneyFormatter.format(limit)}`
+    : "Requested CVaR limit status";
+  return (
+    <span className={`cvar-badge ${met ? "met" : "not-met"}`} title={title}>
+      {met ? "CVaR limit met" : "CVaR limit not met"}
+    </span>
   );
 }
 

@@ -47,6 +47,7 @@ def solve_optimizations(
 ) -> tuple[list[OptimizationSummary], list[str], int]:
     n_min_eff = requested_min_effective_assets or min_effective_assets(len(tickers))
     warnings: list[str] = []
+    tail_wealth_limit = capital_base * (1 - cvar_limit_ratio) if cvar_limit_ratio is not None else None
     benchmark_weights = diversified_baseline_weights(tickers, n_min_eff, minimum_weights, maximum_weights)
     benchmark = _summary(
         key="benchmark",
@@ -57,10 +58,11 @@ def solve_optimizations(
         b=b,
         alpha=cvar_alpha,
         per_cadence_contribution=per_cadence_contribution,
+        cvar_limit_tail_wealth=tail_wealth_limit,
     )
     benchmark_loss_cvar = benchmark.stats.loss_cvar
 
-    cvar_cap = -capital_base * (1 - cvar_limit_ratio) if cvar_limit_ratio is not None else None
+    cvar_cap = -tail_wealth_limit if tail_wealth_limit is not None else None
     min_result = _safe_optimize(
         "minimum_risk",
         minimize_cvar_weights,
@@ -107,6 +109,7 @@ def solve_optimizations(
         b=b,
         alpha=cvar_alpha,
         per_cadence_contribution=per_cadence_contribution,
+        cvar_limit_tail_wealth=tail_wealth_limit,
         solver_used=str(min_result.info.get("solver_used")) if min_result.info.get("solver_used") else None,
         status=str(min_result.info.get("status")) if min_result.info.get("status") else None,
         used_fallback=min_result.used_fallback,
@@ -129,6 +132,7 @@ def solve_optimizations(
             b=b,
             alpha=cvar_alpha,
             per_cadence_contribution=per_cadence_contribution,
+            cvar_limit_tail_wealth=tail_wealth_limit,
             status="fallback",
             used_fallback=True,
         )
@@ -142,12 +146,16 @@ def solve_optimizations(
         b=b,
         alpha=cvar_alpha,
         per_cadence_contribution=per_cadence_contribution,
+        cvar_limit_tail_wealth=tail_wealth_limit,
         solver_used=str(target_result.info.get("solver_used")) if target_result.info.get("solver_used") else None,
         status=str(target_result.info.get("status")) if target_result.info.get("status") else None,
         used_fallback=target_result.used_fallback,
     )
 
     summaries = [min_summary, target_summary, benchmark]
+    if tail_wealth_limit is not None:
+        _warn_if_cvar_limit_not_met(min_summary, tail_wealth_limit, warnings)
+        _warn_if_cvar_limit_not_met(target_summary, tail_wealth_limit, warnings)
     for summary in summaries[:2]:
         if summary.stats.loss_cvar > benchmark_loss_cvar + 1e-6:
             warnings.append(f"{summary.label} has higher tail loss than the benchmark; review constraints and inputs.")
@@ -406,7 +414,6 @@ def _safe_optimize(
                 f"{_optimization_label(key)} solver output violated the HHI diversification constraint; "
                 "using benchmark fallback."
             )
-            _warn_if_cvar_cap_fallback(cvar_cap, warnings)
             return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
         return result
     except OptimizationStatusError as exc:
@@ -421,21 +428,14 @@ def _safe_optimize(
                 f"weight and diversification constraints (solver {exc.solver_name} status: {exc.status}); "
                 "using benchmark fallback."
             )
-        _warn_if_cvar_cap_fallback(cvar_cap, warnings)
         return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
     except Exception as exc:  # noqa: BLE001 - UI should receive a fallback, not a blank result.
         warnings.append(f"{_optimization_label(key)} optimization failed ({exc}); using benchmark fallback.")
-        _warn_if_cvar_cap_fallback(cvar_cap, warnings)
         return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
 
 
 def _optimization_label(key: str) -> str:
     return {"minimum_risk": "Minimum Risk", "target_return": "Target Return"}.get(key, key)
-
-
-def _warn_if_cvar_cap_fallback(cvar_cap: float | None, warnings: list[str]) -> None:
-    if cvar_cap is not None:
-        warnings.append("Fallback allocation may not satisfy the requested CVaR limit.")
 
 
 def _summary(
@@ -447,11 +447,18 @@ def _summary(
     b: np.ndarray,
     alpha: float,
     per_cadence_contribution: float,
+    cvar_limit_tail_wealth: float | None = None,
     solver_used: str | None = None,
     status: str | None = None,
     used_fallback: bool = False,
 ) -> OptimizationSummary:
     hhi = float(np.sum(weights**2))
+    stats = portfolio_stats(a, b, weights, alpha)
+    cvar_limit_satisfied = (
+        None
+        if cvar_limit_tail_wealth is None
+        else bool(stats.tail_wealth_cvar >= cvar_limit_tail_wealth - 1e-6)
+    )
     return OptimizationSummary(
         key=key,
         label=label,
@@ -459,10 +466,31 @@ def _summary(
             AllocationItem(ticker=ticker, weight=float(weight), contribution_amount=float(weight * per_cadence_contribution))
             for ticker, weight in zip(tickers, weights, strict=True)
         ],
-        stats=portfolio_stats(a, b, weights, alpha),
+        stats=stats,
         effective_assets=float(1 / hhi) if hhi > 0 else 0.0,
         hhi=hhi,
+        cvar_limit_satisfied=cvar_limit_satisfied,
+        cvar_limit_tail_wealth=cvar_limit_tail_wealth,
         solver_used=solver_used,
         status=status,
         used_fallback=used_fallback,
     )
+
+
+def _warn_if_cvar_limit_not_met(
+    summary: OptimizationSummary,
+    tail_wealth_limit: float,
+    warnings: list[str],
+) -> None:
+    if summary.cvar_limit_satisfied is not False:
+        return
+    if summary.key == "minimum_risk":
+        warnings.append(
+            "Minimum Risk is the lowest-CVaR allocation found under the current weight and diversification "
+            f"constraints, but it does not satisfy the requested CVaR limit of {tail_wealth_limit:.2f} tail wealth."
+        )
+    elif summary.key == "target_return":
+        warnings.append(
+            f"Target Return allocation does not satisfy the requested CVaR limit of "
+            f"{tail_wealth_limit:.2f} tail wealth."
+        )

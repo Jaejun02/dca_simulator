@@ -123,6 +123,35 @@ def test_solve_optimizations_returns_three_summaries() -> None:
     for summary in summaries:
         assert np.isclose(sum(item.weight for item in summary.allocations), 1.0)
         assert summary.hhi <= 1 / n_min_eff + 1e-6
+        assert summary.cvar_limit_satisfied is None
+        assert summary.cvar_limit_tail_wealth is None
+
+
+def test_cvar_limit_status_is_true_when_satisfied() -> None:
+    tickers = ["A", "B", "C", "D"]
+    a = np.full(30, 1000.0)
+    b = np.full((30, 4), 100.0)
+
+    summaries, warnings, _n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.9,
+        capital_base=1000.0,
+        cvar_limit_ratio=0.05,
+        cvar_gamma=2.0,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        requested_min_effective_assets=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    assert warnings == []
+    for summary in summaries:
+        assert summary.cvar_limit_satisfied is True
+        assert summary.cvar_limit_tail_wealth == 950.0
 
 
 def test_user_weight_limits_are_combined_with_hhi() -> None:
@@ -276,6 +305,34 @@ def test_minimum_risk_with_cvar_limit_does_not_apply_benchmark_fallback(monkeypa
     assert any("Minimum Risk has higher tail loss than the benchmark" in warning for warning in warnings)
 
 
+def test_minimum_risk_reports_unachievable_cvar_limit_without_fallback() -> None:
+    tickers = ["A", "B", "C", "D"]
+    a = np.zeros(30)
+    b = np.full((30, 4), 100.0)
+
+    summaries, warnings, _n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.9,
+        capital_base=1000.0,
+        cvar_limit_ratio=0.05,
+        cvar_gamma=2.0,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        requested_min_effective_assets=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    minimum_risk = next(summary for summary in summaries if summary.key == "minimum_risk")
+    assert minimum_risk.used_fallback is False
+    assert minimum_risk.cvar_limit_satisfied is False
+    assert minimum_risk.cvar_limit_tail_wealth == 950.0
+    assert any("lowest-CVaR allocation" in warning for warning in warnings)
+
+
 def test_target_return_can_keep_higher_cvar_than_benchmark_with_warning() -> None:
     tickers = ["A", "B", "C", "D"]
     a = np.zeros(100)
@@ -338,8 +395,9 @@ def test_hard_cvar_cap_fallback_warning_is_explicit() -> None:
 
     target = next(summary for summary in summaries if summary.key == "target_return")
     assert target.used_fallback is True
+    assert target.cvar_limit_satisfied is False
     assert any("could not satisfy the requested CVaR limit" in warning for warning in warnings)
-    assert any("Fallback allocation may not satisfy the requested CVaR limit" in warning for warning in warnings)
+    assert any("Target Return allocation does not satisfy the requested CVaR limit" in warning for warning in warnings)
     assert not any("No compatible CVXPY solver" in warning for warning in warnings)
 
 

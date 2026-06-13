@@ -517,6 +517,35 @@ select:focus {
   margin: 4px 0 0;
 }
 
+.allocation-badges {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.cvar-badge {
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+
+.cvar-badge.met {
+  background: #dcefe7;
+  border: 1px solid #b9dacd;
+  color: #176148;
+}
+
+.cvar-badge.not-met {
+  background: #fff1ee;
+  border: 1px solid #f1c2b8;
+  color: #8f2f20;
+}
+
 .effective-assets {
   align-items: center;
   background: #eef3f4;

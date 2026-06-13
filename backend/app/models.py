@@ -147,6 +147,8 @@ class OptimizationSummary(BaseModel):
     stats: PortfolioStats
     effective_assets: float
     hhi: float
+    cvar_limit_satisfied: bool | None = None
+    cvar_limit_tail_wealth: float | None = None
     solver_used: str | None = None
     status: str | None = None
     used_fallback: bool = False
