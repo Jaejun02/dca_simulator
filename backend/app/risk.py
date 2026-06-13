@@ -111,12 +111,7 @@ def estimate_risk(lrets_winsor: pd.DataFrame, client: YFinanceClient | None = No
     lw = LedoitWolf().fit(lrets_winsor)
     covariance = pd.DataFrame(lw.covariance_, index=lrets_winsor.columns, columns=lrets_winsor.columns)
     mkt_caps, warnings = client.market_caps(list(lrets_winsor.columns))
-    cap_sum = float(np.sum(mkt_caps))
-    if cap_sum > 0:
-        market_weights = mkt_caps / cap_sum
-    else:
-        market_weights = np.full(len(mkt_caps), 1 / len(mkt_caps))
-        warnings.append("No market capitalization data was available; using equal weights for the equilibrium prior.")
+    market_weights = _market_weights_from_caps(mkt_caps, warnings)
 
     port_var_month = float(market_weights.T @ covariance.to_numpy() @ market_weights)
     port_sig_annual = float(np.sqrt(max(0.0, 12 * port_var_month)))
@@ -160,9 +155,27 @@ def _r_squared(x: pd.Series, y: pd.Series, alpha: float, beta: float) -> float:
     return float(1 - np.sum((y - fitted) ** 2) / ss_tot)
 
 
+def _market_weights_from_caps(mkt_caps: np.ndarray, warnings: list[str]) -> np.ndarray:
+    caps = np.asarray(mkt_caps, dtype=float).copy()
+    valid = np.isfinite(caps) & (caps > 0)
+    if np.all(valid):
+        return caps / float(caps.sum())
+    if not np.any(valid):
+        warnings.append("No market capitalization data was available; using equal weights for the equilibrium prior.")
+        return np.full(len(caps), 1 / len(caps))
+
+    fallback_cap = float(np.median(caps[valid]))
+    missing_count = int((~valid).sum())
+    caps[~valid] = fallback_cap
+    warnings.append(
+        f"Market capitalization or fund assets were missing for {missing_count} asset(s); "
+        f"using the median available value ({fallback_cap:.2f}) for the equilibrium prior."
+    )
+    return caps / float(caps.sum())
+
+
 def _mean_shrinkage_ratio(n_samples: int) -> float:
     numerator = 1 / n_samples - 1 / MAX_SHRINKAGE_SAMPLES
     denominator = 1 / MIN_SHRINKAGE_SAMPLES - 1 / MAX_SHRINKAGE_SAMPLES
     t = min(1.0, max(0.0, numerator / denominator))
     return MIN_SHRINKAGE_RATIO + (MAX_SHRINKAGE_RATIO - MIN_SHRINKAGE_RATIO) * t
-
