@@ -178,6 +178,44 @@ def test_unconstrained_minimum_risk_falls_back_if_cvar_is_worse_than_benchmark(m
     assert any("unconstrained CVaR minimization" in warning for warning in warnings)
 
 
+def test_minimum_risk_with_cvar_limit_does_not_apply_benchmark_fallback(monkeypatch) -> None:
+    def bad_minimum_risk(*_args, **_kwargs) -> optimization.OptimizationResult:
+        return optimization.OptimizationResult(
+            weights=np.array([0.5, 1 / 6, 1 / 6, 1 / 6]),
+            info={"status": "optimal", "solver_used": "mock"},
+        )
+
+    monkeypatch.setattr(optimization, "minimize_cvar_weights", bad_minimum_risk)
+    tickers = ["A", "B", "C", "D"]
+    a = np.zeros(100)
+    b = np.zeros((100, 4))
+    b[:95, 0] = 2000.0
+    b[95:, 0] = 0.0
+    b[:, 1:] = 400.0
+
+    summaries, warnings, _n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.95,
+        capital_base=400.0,
+        cvar_limit_ratio=0.1,
+        cvar_gamma=2.0,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    minimum_risk = next(summary for summary in summaries if summary.key == "minimum_risk")
+    assert minimum_risk.used_fallback is False
+    assert minimum_risk.status == "optimal"
+    assert [round(item.weight, 6) for item in minimum_risk.allocations] == [0.5, 0.166667, 0.166667, 0.166667]
+    assert not any("unconstrained CVaR minimization" in warning for warning in warnings)
+    assert any("Minimum Risk has higher tail loss than the benchmark" in warning for warning in warnings)
+
+
 def test_target_return_can_keep_higher_cvar_than_benchmark_with_warning() -> None:
     tickers = ["A", "B", "C", "D"]
     a = np.zeros(100)
