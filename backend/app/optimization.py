@@ -86,35 +86,56 @@ def solve_optimizations(
         warnings,
     )
 
-    summaries = [
-        _summary(
+    min_summary = _summary(
+        key="minimum_risk",
+        label="Minimum Risk",
+        tickers=tickers,
+        weights=min_result.weights,
+        a=a,
+        b=b,
+        alpha=cvar_alpha,
+        per_cadence_contribution=per_cadence_contribution,
+        solver_used=str(min_result.info.get("solver_used")) if min_result.info.get("solver_used") else None,
+        status=str(min_result.info.get("status")) if min_result.info.get("status") else None,
+        used_fallback=min_result.used_fallback,
+    )
+    if (
+        cvar_limit_ratio is None
+        and not min_summary.used_fallback
+        and min_summary.stats.loss_cvar > benchmark_loss_cvar + 1e-6
+    ):
+        warnings.append(
+            "Minimum Risk produced higher tail loss than the benchmark in an unconstrained CVaR minimization; "
+            "using benchmark fallback."
+        )
+        min_summary = _summary(
             key="minimum_risk",
             label="Minimum Risk",
             tickers=tickers,
-            weights=min_result.weights,
+            weights=benchmark_weights,
             a=a,
             b=b,
             alpha=cvar_alpha,
             per_cadence_contribution=per_cadence_contribution,
-            solver_used=str(min_result.info.get("solver_used")) if min_result.info.get("solver_used") else None,
-            status=str(min_result.info.get("status")) if min_result.info.get("status") else None,
-            used_fallback=min_result.used_fallback,
-        ),
-        _summary(
-            key="target_return",
-            label="Target Return",
-            tickers=tickers,
-            weights=target_result.weights,
-            a=a,
-            b=b,
-            alpha=cvar_alpha,
-            per_cadence_contribution=per_cadence_contribution,
-            solver_used=str(target_result.info.get("solver_used")) if target_result.info.get("solver_used") else None,
-            status=str(target_result.info.get("status")) if target_result.info.get("status") else None,
-            used_fallback=target_result.used_fallback,
-        ),
-        benchmark,
-    ]
+            status="fallback",
+            used_fallback=True,
+        )
+
+    target_summary = _summary(
+        key="target_return",
+        label="Target Return",
+        tickers=tickers,
+        weights=target_result.weights,
+        a=a,
+        b=b,
+        alpha=cvar_alpha,
+        per_cadence_contribution=per_cadence_contribution,
+        solver_used=str(target_result.info.get("solver_used")) if target_result.info.get("solver_used") else None,
+        status=str(target_result.info.get("status")) if target_result.info.get("status") else None,
+        used_fallback=target_result.used_fallback,
+    )
+
+    summaries = [min_summary, target_summary, benchmark]
     for summary in summaries[:2]:
         if summary.stats.loss_cvar > benchmark_loss_cvar + 1e-6:
             warnings.append(f"{summary.label} has higher tail loss than the benchmark; review constraints and inputs.")
@@ -358,12 +379,32 @@ def _safe_optimize(
             cvar_gamma,
         )
         if np.sum(result.weights**2) > 1 / n_min_eff + 1e-6:
-            warnings.append(f"{key} violated the diversification constraint; using benchmark fallback.")
+            warnings.append(
+                f"{_optimization_label(key)} solver output violated the HHI diversification constraint; "
+                "using benchmark fallback."
+            )
+            _warn_if_cvar_cap_fallback(cvar_cap, warnings)
             return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
         return result
     except Exception as exc:  # noqa: BLE001 - UI should receive a fallback, not a blank result.
-        warnings.append(f"{key} optimization failed ({exc}); using benchmark fallback.")
+        if cvar_cap is not None and key == "target_return":
+            warnings.append(
+                f"{_optimization_label(key)} optimization failed while applying the requested CVaR limit ({exc}); "
+                "using benchmark fallback."
+            )
+        else:
+            warnings.append(f"{_optimization_label(key)} optimization failed ({exc}); using benchmark fallback.")
+        _warn_if_cvar_cap_fallback(cvar_cap, warnings)
         return OptimizationResult(weights=benchmark_weights, info={"status": "fallback"}, used_fallback=True)
+
+
+def _optimization_label(key: str) -> str:
+    return {"minimum_risk": "Minimum Risk", "target_return": "Target Return"}.get(key, key)
+
+
+def _warn_if_cvar_cap_fallback(cvar_cap: float | None, warnings: list[str]) -> None:
+    if cvar_cap is not None:
+        warnings.append("Fallback allocation may not satisfy the requested CVaR limit.")
 
 
 def _summary(

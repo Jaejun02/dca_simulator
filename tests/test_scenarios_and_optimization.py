@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
 import pytest
 
+import backend.app.optimization as optimization
+import backend.app.scenarios as scenarios
 from backend.app.optimization import diversified_baseline_weights, feasible_baseline_weights, portfolio_stats, solve_optimizations
-from backend.app.scenarios import calculate_horizon, compute_A_B, get_cvar_estimate, monthly_contribution_schedule
+from backend.app.risk import RiskEstimate
+from backend.app.scenarios import calculate_horizon, compute_A_B, generate_scenario_matrices, get_cvar_estimate, monthly_contribution_schedule
 
 
 def test_calculate_horizon_counts_whole_months() -> None:
@@ -114,6 +118,134 @@ def test_user_weight_limits_are_combined_with_hhi() -> None:
     target = next(summary for summary in summaries if summary.key == "target_return")
     assert target.hhi <= 1 / n_min_eff + 1e-6
     assert 0.2 <= target.allocations[0].weight <= 0.5
+
+
+def test_unconstrained_minimum_risk_falls_back_if_cvar_is_worse_than_benchmark(monkeypatch) -> None:
+    def bad_minimum_risk(*_args, **_kwargs) -> optimization.OptimizationResult:
+        return optimization.OptimizationResult(
+            weights=np.array([0.5, 1 / 6, 1 / 6, 1 / 6]),
+            info={"status": "optimal", "solver_used": "mock"},
+        )
+
+    monkeypatch.setattr(optimization, "minimize_cvar_weights", bad_minimum_risk)
+    tickers = ["A", "B", "C", "D"]
+    a = np.zeros(100)
+    b = np.zeros((100, 4))
+    b[:95, 0] = 2000.0
+    b[95:, 0] = 0.0
+    b[:, 1:] = 400.0
+
+    summaries, warnings, _n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.95,
+        capital_base=400.0,
+        cvar_limit_ratio=None,
+        cvar_gamma=2.0,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    minimum_risk = next(summary for summary in summaries if summary.key == "minimum_risk")
+    assert minimum_risk.used_fallback is True
+    assert minimum_risk.status == "fallback"
+    assert [round(item.weight, 6) for item in minimum_risk.allocations] == [0.25, 0.25, 0.25, 0.25]
+    assert any("unconstrained CVaR minimization" in warning for warning in warnings)
+
+
+def test_target_return_can_keep_higher_cvar_than_benchmark_with_warning() -> None:
+    tickers = ["A", "B", "C", "D"]
+    a = np.zeros(100)
+    b = np.zeros((100, 4))
+    b[:95, 0] = 2000.0
+    b[95:, 0] = 0.0
+    b[:, 1:] = 400.0
+
+    summaries, warnings, _n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.95,
+        capital_base=400.0,
+        cvar_limit_ratio=None,
+        cvar_gamma=2.0,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    target = next(summary for summary in summaries if summary.key == "target_return")
+    benchmark = next(summary for summary in summaries if summary.key == "benchmark")
+    assert target.used_fallback is False
+    assert target.stats.loss_cvar > benchmark.stats.loss_cvar
+    assert any("Target Return has higher tail loss than the benchmark" in warning for warning in warnings)
+
+
+def test_hard_cvar_cap_fallback_warning_is_explicit(monkeypatch) -> None:
+    def failing_target(*_args, **_kwargs) -> optimization.OptimizationResult:
+        raise RuntimeError("cap infeasible")
+
+    monkeypatch.setattr(optimization, "maximize_cvar_weights", failing_target)
+    tickers = ["A", "B", "C", "D"]
+    a = np.full(30, 1000.0)
+    b = np.full((30, 4), 100.0)
+
+    summaries, warnings, _n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.9,
+        capital_base=1400.0,
+        cvar_limit_ratio=0.1,
+        cvar_gamma=2.0,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    target = next(summary for summary in summaries if summary.key == "target_return")
+    assert target.used_fallback is True
+    assert any("requested CVaR limit" in warning for warning in warnings)
+    assert any("Fallback allocation may not satisfy the requested CVaR limit" in warning for warning in warnings)
+
+
+def test_high_alpha_runs_initial_batch_even_above_max_scenarios(monkeypatch) -> None:
+    monkeypatch.setattr(scenarios, "MIN_TAIL_SCENARIO_NUM", 2)
+    returns = pd.DataFrame(
+        np.zeros((61, 2)),
+        columns=["A", "B"],
+        index=pd.period_range("2019-01", periods=61, freq="M"),
+    )
+    risk = RiskEstimate(
+        mean=pd.Series([0.0, 0.0], index=["A", "B"]),
+        covariance=pd.DataFrame(np.eye(2) * 0.01, index=["A", "B"], columns=["A", "B"]),
+        covariance_shrinkage=0.0,
+        mean_shrinkage_ratio=0.0,
+        market_weights=pd.Series([0.5, 0.5], index=["A", "B"]),
+        risk_aversion=1.0,
+    )
+
+    result = generate_scenario_matrices(
+        lrets_winsor=returns,
+        risk=risk,
+        horizon=1,
+        monthly_contributions=np.array([100.0]),
+        h0=np.array([0.0, 0.0]),
+        cvar_alpha=0.999,
+        random_seed=123,
+        max_scenarios=100,
+    )
+
+    assert result.scenario_count == 2000
+    assert result.scenario_count > 100
 
 
 def test_weight_limits_conflicting_with_hhi_are_rejected() -> None:
