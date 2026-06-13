@@ -171,6 +171,24 @@ def test_monthly_prices_exclude_month_without_common_valid_price_inside_toleranc
     assert monthly_prices.index.min() > pd.Period("2020-02", freq="M")
 
 
+def test_monthly_prices_raise_clear_error_when_no_target_dates_map() -> None:
+    prices = pd.DataFrame(
+        {
+            "SPY": [100.0, 101.0],
+            "AGG": [90.0, 91.0],
+        },
+        index=pd.to_datetime(["2024-01-15", "2024-03-15"]),
+    )
+
+    with pytest.raises(DataDownloadError, match="No monthly target dates could be mapped"):
+        monthly_prices_from_daily(
+            prices,
+            rule="business_month_start",
+            day=None,
+            policy="nearest",
+        )
+
+
 def test_market_cap_fallback_warns() -> None:
     class Ticker:
         def __init__(self, ticker: str) -> None:

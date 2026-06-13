@@ -306,6 +306,8 @@ def monthly_prices_from_daily(
     end = pd.Timestamp(daily_prices.index.max())
     target_dates = build_target_dates(start, end, rule, day)
     mapped_dates, mapped_target_months = map_to_trading_days(daily_prices.index, target_dates, policy=policy)
+    if len(mapped_dates) == 0:
+        raise DataDownloadError("No monthly target dates could be mapped to valid trading days within the 4-day tolerance.")
     monthly_prices = daily_prices.loc[mapped_dates].copy()
     monthly_prices.index = mapped_target_months
     monthly_prices = monthly_prices.reindex(
