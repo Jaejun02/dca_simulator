@@ -15,6 +15,7 @@ from backend.app.scenarios import (
     convergence_terminal_wealth,
     generate_scenario_matrices,
     get_cvar_estimate,
+    minimum_scenario_count,
     monthly_contribution_schedule,
 )
 
@@ -53,6 +54,13 @@ def test_convergence_terminal_wealth_reflects_contribution_cadence() -> None:
     assert monthly_values.tolist() == [300.0]
     assert quarterly_values.tolist() == [100.0]
     assert not np.allclose(monthly_values, quarterly_values)
+
+
+def test_minimum_scenario_count_avoids_float_off_by_one() -> None:
+    assert minimum_scenario_count(0.50) == 1000
+    assert minimum_scenario_count(0.80) == 2500
+    assert minimum_scenario_count(0.90) == 5000
+    assert minimum_scenario_count(0.95) == 10000
 
 
 def test_cvar_estimate_uses_lower_tail() -> None:

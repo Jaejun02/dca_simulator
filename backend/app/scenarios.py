@@ -79,6 +79,13 @@ def convergence_terminal_wealth(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return a_arr + b_arr @ equal_weights
 
 
+def minimum_scenario_count(cvar_alpha: float) -> int:
+    tail_probability = round(1.0 - cvar_alpha, 12)
+    if tail_probability <= 0:
+        raise ValueError("CVaR alpha must be below 1.0.")
+    return max(1000, int(np.ceil(MIN_TAIL_SCENARIO_NUM / tail_probability)))
+
+
 class ScenarioGenerator:
     def __init__(
         self,
@@ -178,7 +185,7 @@ def generate_scenario_matrices(
     max_scenarios: int = MAX_SCENARIO_NUM,
 ) -> ScenarioMatrixResult:
     generator = ScenarioGenerator(lrets_winsor, risk, horizon, random_seed)
-    min_scenarios = max(1000, int(np.ceil(MIN_TAIL_SCENARIO_NUM / (1 - cvar_alpha))))
+    min_scenarios = minimum_scenario_count(cvar_alpha)
     cur_scenario_num = min_scenarios
     a_values: list[float] = []
     b_values: list[np.ndarray] = []
