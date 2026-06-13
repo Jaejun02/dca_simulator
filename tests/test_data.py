@@ -9,6 +9,7 @@ from backend.app.data import (
     build_target_dates,
     clean_daily_price_data,
     map_to_trading_days,
+    monthly_prices_from_daily,
 )
 
 
@@ -116,7 +117,7 @@ def test_yfinance_stale_adjusted_close_raises_before_forward_fill() -> None:
         client.download_adjusted_prices(["SPY", "AGG"])
 
 
-def test_yfinance_near_fresh_adjusted_close_can_be_forward_filled() -> None:
+def test_yfinance_near_fresh_adjusted_close_preserves_missing_values() -> None:
     dates = pd.to_datetime(["2024-02-05", "2024-02-06", "2024-02-15"])
     prices = pd.DataFrame(
         {
@@ -131,7 +132,29 @@ def test_yfinance_near_fresh_adjusted_close_can_be_forward_filled() -> None:
     adjusted, warnings = client.download_adjusted_prices(["SPY", "AGG"])
 
     assert warnings == []
-    assert adjusted.loc[pd.Timestamp("2024-02-15"), "SPY"] == 101.0
+    assert pd.isna(adjusted.loc[pd.Timestamp("2024-02-15"), "SPY"])
+
+
+def test_monthly_prices_exclude_month_without_common_valid_price_inside_tolerance() -> None:
+    dates = pd.bdate_range("2018-01-01", "2025-12-31")
+    prices = pd.DataFrame(
+        {
+            "SPY": [100 + idx * 0.1 for idx in range(len(dates))],
+            "AGG": [80 + idx * 0.05 for idx in range(len(dates))],
+        },
+        index=dates,
+    )
+    prices.loc["2020-01-28":"2020-02-10", "AGG"] = None
+
+    monthly_prices = monthly_prices_from_daily(
+        prices,
+        rule="business_month_start",
+        day=None,
+        policy="nearest",
+    )
+
+    assert pd.Period("2020-02", freq="M") not in monthly_prices.index
+    assert monthly_prices.index.min() > pd.Period("2020-02", freq="M")
 
 
 def test_market_cap_fallback_warns() -> None:

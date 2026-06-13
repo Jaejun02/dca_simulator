@@ -210,7 +210,7 @@ def _extract_adjusted_close(raw: pd.DataFrame, expected_tickers: list[str]) -> p
     if missing:
         raise DataDownloadError(f"No adjusted price data available for: {', '.join(missing)}")
     _validate_price_freshness(prices)
-    return prices.ffill()
+    return prices
 
 
 def _validate_price_freshness(prices: pd.DataFrame) -> None:
