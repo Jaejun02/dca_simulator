@@ -9,7 +9,14 @@ import backend.app.optimization as optimization
 import backend.app.scenarios as scenarios
 from backend.app.optimization import diversified_baseline_weights, feasible_baseline_weights, portfolio_stats, solve_optimizations
 from backend.app.risk import RiskEstimate
-from backend.app.scenarios import calculate_horizon, compute_A_B, generate_scenario_matrices, get_cvar_estimate, monthly_contribution_schedule
+from backend.app.scenarios import (
+    calculate_horizon,
+    compute_A_B,
+    convergence_terminal_wealth,
+    generate_scenario_matrices,
+    get_cvar_estimate,
+    monthly_contribution_schedule,
+)
 
 
 def test_calculate_horizon_counts_whole_months() -> None:
@@ -32,6 +39,20 @@ def test_compute_A_B_for_zero_return_paths() -> None:
 
     assert a.tolist() == [30.0, 30.0]
     assert b.tolist() == [[300.0, 300.0], [300.0, 300.0]]
+
+
+def test_convergence_terminal_wealth_reflects_contribution_cadence() -> None:
+    simulations = np.zeros((1, 3, 2))
+    h0 = np.array([0.0, 0.0])
+    monthly_a, monthly_b = compute_A_B(simulations, np.array([100.0, 100.0, 100.0]), h0)
+    quarterly_a, quarterly_b = compute_A_B(simulations, np.array([100.0, 0.0, 0.0]), h0)
+
+    monthly_values = convergence_terminal_wealth(monthly_a, monthly_b)
+    quarterly_values = convergence_terminal_wealth(quarterly_a, quarterly_b)
+
+    assert monthly_values.tolist() == [300.0]
+    assert quarterly_values.tolist() == [100.0]
+    assert not np.allclose(monthly_values, quarterly_values)
 
 
 def test_cvar_estimate_uses_lower_tail() -> None:
@@ -246,6 +267,45 @@ def test_high_alpha_runs_initial_batch_even_above_max_scenarios(monkeypatch) -> 
 
     assert result.scenario_count == 2000
     assert result.scenario_count > 100
+
+
+def test_scenario_convergence_uses_dca_terminal_wealth(monkeypatch) -> None:
+    captured_values: list[np.ndarray] = []
+    original_get_cvar = scenarios.get_cvar_estimate
+
+    def capture_get_cvar(values: np.ndarray, alpha: float) -> np.ndarray:
+        captured_values.append(np.asarray(values, dtype=float).copy())
+        return original_get_cvar(values, alpha)
+
+    monkeypatch.setattr(scenarios, "get_cvar_estimate", capture_get_cvar)
+    returns = pd.DataFrame(
+        np.zeros((61, 2)),
+        columns=["A", "B"],
+        index=pd.period_range("2019-01", periods=61, freq="M"),
+    )
+    risk = RiskEstimate(
+        mean=pd.Series([0.0, 0.0], index=["A", "B"]),
+        covariance=pd.DataFrame(np.eye(2) * 0.01, index=["A", "B"], columns=["A", "B"]),
+        covariance_shrinkage=0.0,
+        mean_shrinkage_ratio=0.0,
+        market_weights=pd.Series([0.5, 0.5], index=["A", "B"]),
+        risk_aversion=1.0,
+    )
+
+    result = generate_scenario_matrices(
+        lrets_winsor=returns,
+        risk=risk,
+        horizon=2,
+        monthly_contributions=np.array([100.0, 0.0]),
+        h0=np.array([10.0, 20.0]),
+        cvar_alpha=0.5,
+        random_seed=123,
+    )
+
+    expected = result.a + result.b @ np.array([0.5, 0.5])
+    assert np.allclose(result.convergence_values, expected)
+    assert np.allclose(captured_values[-1].flatten(), expected)
+    assert not np.allclose(result.convergence_values, 1.0)
 
 
 def test_weight_limits_conflicting_with_hhi_are_rejected() -> None:

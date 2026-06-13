@@ -25,7 +25,7 @@ from backend.app.risk import RiskEstimate
 class ScenarioMatrixResult:
     a: np.ndarray
     b: np.ndarray
-    exp_returns: np.ndarray
+    convergence_values: np.ndarray
     engine: str
     scenario_count: int
     converged: bool
@@ -66,6 +66,17 @@ def compute_A_B(simulations: np.ndarray, monthly_contributions: np.ndarray, h0: 
     g_suffix = np.exp(simulations[:, ::-1, :].cumsum(axis=1)[:, ::-1, :])
     b = (g_suffix * monthly_contributions[np.newaxis, :, np.newaxis]).sum(axis=1)
     return a, b
+
+
+def convergence_terminal_wealth(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    a_arr = np.asarray(a, dtype=float)
+    b_arr = np.asarray(b, dtype=float)
+    if b_arr.ndim != 2:
+        raise ValueError("Contribution potential matrix must be two-dimensional.")
+    if a_arr.shape[0] != b_arr.shape[0]:
+        raise ValueError("Legacy wealth vector must match contribution potential scenarios.")
+    equal_weights = np.full(b_arr.shape[1], 1.0 / b_arr.shape[1], dtype=float)
+    return a_arr + b_arr @ equal_weights
 
 
 class ScenarioGenerator:
@@ -171,7 +182,6 @@ def generate_scenario_matrices(
     cur_scenario_num = min_scenarios
     a_values: list[float] = []
     b_values: list[np.ndarray] = []
-    exp_returns: list[np.ndarray] = []
     warnings: list[str] = []
 
     while True:
@@ -180,10 +190,12 @@ def generate_scenario_matrices(
             a_single, b_single = _compute_single_A_B(scenario, monthly_contributions, h0)
             a_values.append(a_single)
             b_values.append(b_single)
-            exp_returns.append(_scenario_expected_growth(scenario))
-        exp_arr = np.asarray(exp_returns, dtype=float)
-        cvar_half = get_cvar_estimate(exp_arr[: cur_scenario_num // 2, :], alpha=cvar_alpha)
-        cvar_full = get_cvar_estimate(exp_arr, alpha=cvar_alpha)
+        convergence_arr = convergence_terminal_wealth(
+            np.asarray(a_values, dtype=float),
+            np.asarray(b_values, dtype=float),
+        )[:, np.newaxis]
+        cvar_half = get_cvar_estimate(convergence_arr[: cur_scenario_num // 2, :], alpha=cvar_alpha)
+        cvar_full = get_cvar_estimate(convergence_arr, alpha=cvar_alpha)
         diff = np.abs(cvar_half - cvar_full)
         converged = bool(np.all(diff <= 0.01 * np.maximum(1.0, np.abs(cvar_full))))
         if progress is not None:
@@ -198,7 +210,10 @@ def generate_scenario_matrices(
     return ScenarioMatrixResult(
         a=np.asarray(a_values, dtype=float),
         b=np.asarray(b_values, dtype=float),
-        exp_returns=np.asarray(exp_returns, dtype=float),
+        convergence_values=convergence_terminal_wealth(
+            np.asarray(a_values, dtype=float),
+            np.asarray(b_values, dtype=float),
+        ),
         engine=generator.engine_name,
         scenario_count=len(a_values),
         converged=converged,
@@ -225,8 +240,3 @@ def _compute_single_A_B(scenario: np.ndarray, monthly_contributions: np.ndarray,
     g_suffix = np.exp(scenario[::-1, :].cumsum(axis=0)[::-1, :])
     b = (g_suffix * monthly_contributions[:, np.newaxis]).sum(axis=0)
     return a, b
-
-
-def _scenario_expected_growth(scenario: np.ndarray) -> np.ndarray:
-    return np.sum(np.exp(np.asarray(scenario)[::-1].cumsum(axis=0)), axis=0) / scenario.shape[0]
-
