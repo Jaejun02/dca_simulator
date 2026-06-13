@@ -334,7 +334,7 @@ function InputPage({ form, setForm, onSubmit, loadingDefaults, submitError }) {
         </div>
         <div className="metric-block">
           <span>Diversification</span>
-          <strong>HHI default</strong>
+          <strong>{diversificationSummary(form.min_effective_assets)}</strong>
         </div>
         <button className="primary-button" type="submit">
           <Play size={18} />
@@ -515,7 +515,7 @@ function AllocationCard({ optimization }) {
           <div className="bar-row" key={item.ticker}>
             <span>{item.ticker}</span>
             <div className="bar-track">
-              <div className="bar-fill" style={{ width: `${Math.max(1, item.weight * 100)}%` }} />
+              <div className="bar-fill" style={{ width: allocationBarWidth(item.weight) }} />
             </div>
             <strong>{formatPct(item.weight)}</strong>
             <em>{preciseMoneyFormatter.format(item.contribution_amount)}</em>
@@ -767,6 +767,18 @@ function addYearsIso(dateValue, years) {
 
 function formatPct(value) {
   return `${(value * 100).toFixed(2)}%`;
+}
+
+function diversificationSummary(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return "Auto HHI";
+  return `${Math.trunc(parsed)}+ assets`;
+}
+
+function allocationBarWidth(weight) {
+  const percentage = Number(weight) * 100;
+  if (!Number.isFinite(percentage) || percentage <= 0) return "0%";
+  return `${Math.min(100, Math.max(1, percentage))}%`;
 }
 
 function validationMessage(body) {
