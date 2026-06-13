@@ -485,10 +485,16 @@ def _warn_if_cvar_limit_not_met(
     if summary.cvar_limit_satisfied is not False:
         return
     if summary.key == "minimum_risk":
-        warnings.append(
-            "Minimum Risk is the lowest-CVaR allocation found under the current weight and diversification "
-            f"constraints, but it does not satisfy the requested CVaR limit of {tail_wealth_limit:.2f} tail wealth."
-        )
+        if summary.used_fallback:
+            warnings.append(
+                f"Minimum Risk fallback allocation does not satisfy the requested CVaR limit of "
+                f"{tail_wealth_limit:.2f} tail wealth."
+            )
+        else:
+            warnings.append(
+                "Minimum Risk is the lowest-CVaR allocation found under the current weight and diversification "
+                f"constraints, but it does not satisfy the requested CVaR limit of {tail_wealth_limit:.2f} tail wealth."
+            )
     elif summary.key == "target_return":
         warnings.append(
             f"Target Return allocation does not satisfy the requested CVaR limit of "

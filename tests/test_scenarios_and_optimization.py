@@ -333,6 +333,37 @@ def test_minimum_risk_reports_unachievable_cvar_limit_without_fallback() -> None
     assert any("lowest-CVaR allocation" in warning for warning in warnings)
 
 
+def test_minimum_risk_cvar_warning_reflects_fallback(monkeypatch) -> None:
+    def failing_minimum_risk(*_args, **_kwargs) -> optimization.OptimizationResult:
+        raise RuntimeError("forced min failure")
+
+    monkeypatch.setattr(optimization, "minimize_cvar_weights", failing_minimum_risk)
+    tickers = ["A", "B", "C", "D"]
+    a = np.zeros(30)
+    b = np.full((30, 4), 100.0)
+
+    summaries, warnings, _n_min_eff = solve_optimizations(
+        tickers=tickers,
+        a=a,
+        b=b,
+        cvar_alpha=0.9,
+        capital_base=1000.0,
+        cvar_limit_ratio=0.05,
+        cvar_gamma=2.0,
+        entropy_tau=0.0,
+        minimum_weights=None,
+        maximum_weights=None,
+        requested_min_effective_assets=None,
+        solver="CLARABEL",
+        per_cadence_contribution=100.0,
+    )
+
+    minimum_risk = next(summary for summary in summaries if summary.key == "minimum_risk")
+    assert minimum_risk.used_fallback is True
+    assert any("Minimum Risk fallback allocation does not satisfy" in warning for warning in warnings)
+    assert not any("Minimum Risk is the lowest-CVaR allocation" in warning for warning in warnings)
+
+
 def test_target_return_can_keep_higher_cvar_than_benchmark_with_warning() -> None:
     tickers = ["A", "B", "C", "D"]
     a = np.zeros(100)
