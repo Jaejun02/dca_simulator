@@ -12,6 +12,10 @@ from backend.app.data import (
 )
 
 
+class ActiveTicker:
+    info: dict[str, object] = {}
+
+
 def test_build_target_dates_fixed_day_clips_month_end() -> None:
     dates = build_target_dates(pd.Timestamp("2024-01-01"), pd.Timestamp("2024-02-29"), "date", 31)
 
@@ -44,7 +48,7 @@ def test_yfinance_download_failure_retries_then_raises() -> None:
     def broken_download(*_args, **_kwargs):
         raise RuntimeError("network down")
 
-    client = YFinanceClient(download_func=broken_download, retries=1, retry_delay_seconds=0)
+    client = YFinanceClient(download_func=broken_download, ticker_factory=lambda _ticker: ActiveTicker(), retries=1, retry_delay_seconds=0)
 
     with pytest.raises(DataDownloadError, match="network down"):
         client.download_adjusted_prices(["SPY"])
@@ -52,7 +56,7 @@ def test_yfinance_download_failure_retries_then_raises() -> None:
 
 def test_yfinance_missing_adjusted_close_raises() -> None:
     raw = pd.DataFrame({"Close": [1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=2))
-    client = YFinanceClient(download_func=lambda *_args, **_kwargs: raw, retries=0)
+    client = YFinanceClient(download_func=lambda *_args, **_kwargs: raw, ticker_factory=lambda _ticker: ActiveTicker(), retries=0)
 
     with pytest.raises(DataDownloadError, match="Adjusted close"):
         client.download_adjusted_prices(["SPY"])
@@ -66,7 +70,7 @@ def test_yfinance_download_uses_non_repair_path_first() -> None:
         calls.append(kwargs["repair"])
         return raw
 
-    client = YFinanceClient(download_func=download, retries=0)
+    client = YFinanceClient(download_func=download, ticker_factory=lambda _ticker: ActiveTicker(), retries=0)
 
     prices, warnings = client.download_adjusted_prices(["SPY"])
 
@@ -78,10 +82,56 @@ def test_yfinance_download_uses_non_repair_path_first() -> None:
 def test_yfinance_partial_missing_ticker_raises() -> None:
     columns = pd.MultiIndex.from_product([["Adj Close"], ["SPY"]])
     raw = pd.DataFrame([[100.0], [101.0]], columns=columns, index=pd.date_range("2024-01-01", periods=2))
-    client = YFinanceClient(download_func=lambda *_args, **_kwargs: raw, retries=0)
+    client = YFinanceClient(download_func=lambda *_args, **_kwargs: raw, ticker_factory=lambda _ticker: ActiveTicker(), retries=0)
 
     with pytest.raises(DataDownloadError, match="AGG"):
         client.download_adjusted_prices(["SPY", "AGG"])
+
+
+def test_yfinance_metadata_inactive_ticker_raises() -> None:
+    raw = pd.DataFrame({"Adj Close": [1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=2))
+
+    class Ticker:
+        info = {"active": False}
+
+    client = YFinanceClient(download_func=lambda *_args, **_kwargs: raw, ticker_factory=lambda _ticker: Ticker(), retries=0)
+
+    with pytest.raises(DataDownloadError, match="inactive or delisted according to yfinance metadata"):
+        client.download_adjusted_prices(["OLD"])
+
+
+def test_yfinance_stale_adjusted_close_raises_before_forward_fill() -> None:
+    dates = pd.to_datetime(["2024-01-01", "2024-01-02", "2024-02-15"])
+    prices = pd.DataFrame(
+        {
+            "SPY": [100.0, 101.0, None],
+            "AGG": [90.0, 91.0, 92.0],
+        },
+        index=dates,
+    )
+    raw = pd.concat({"Adj Close": prices}, axis=1)
+    client = YFinanceClient(download_func=lambda *_args, **_kwargs: raw, ticker_factory=lambda _ticker: ActiveTicker(), retries=0)
+
+    with pytest.raises(DataDownloadError, match="SPY has no adjusted close after 2024-01-02"):
+        client.download_adjusted_prices(["SPY", "AGG"])
+
+
+def test_yfinance_near_fresh_adjusted_close_can_be_forward_filled() -> None:
+    dates = pd.to_datetime(["2024-02-05", "2024-02-06", "2024-02-15"])
+    prices = pd.DataFrame(
+        {
+            "SPY": [100.0, 101.0, None],
+            "AGG": [90.0, 91.0, 92.0],
+        },
+        index=dates,
+    )
+    raw = pd.concat({"Adj Close": prices}, axis=1)
+    client = YFinanceClient(download_func=lambda *_args, **_kwargs: raw, ticker_factory=lambda _ticker: ActiveTicker(), retries=0)
+
+    adjusted, warnings = client.download_adjusted_prices(["SPY", "AGG"])
+
+    assert warnings == []
+    assert adjusted.loc[pd.Timestamp("2024-02-15"), "SPY"] == 101.0
 
 
 def test_market_cap_fallback_warns() -> None:

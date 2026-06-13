@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from backend.app.constants import HARD_ERROR_THRESHOLD, RECOVERY_DIFFERENCE_THRESHOLD
+from backend.app.constants import HARD_ERROR_THRESHOLD, MAX_STALE_PRICE_DAYS, RECOVERY_DIFFERENCE_THRESHOLD
 from backend.app.models import DateMappingPolicy, InvestmentDateRule, SimulationInput
 
 INVT_DATE_RULE_MAP = {
@@ -44,6 +44,7 @@ class YFinanceClient:
 
     def download_adjusted_prices(self, tickers: list[str]) -> tuple[pd.DataFrame, list[str]]:
         expected = _dedupe(tickers)
+        self._validate_active_metadata(expected)
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
             try:
@@ -80,7 +81,7 @@ class YFinanceClient:
         for ticker in tickers:
             cap = 0.0
             try:
-                info = getattr(self._ticker_factory(ticker), "info", {}) or {}
+                info = self._ticker_info(ticker)
                 cap = _first_positive_number(info, ("marketCap", "totalAssets", "netAssets", "totalNetAssets"))
             except Exception:  # noqa: BLE001 - missing metadata should not stop simulation.
                 cap = 0.0
@@ -88,6 +89,19 @@ class YFinanceClient:
                 warnings.append(f"Market capitalization or fund assets were unavailable for {ticker}; using fallback weighting.")
             caps.append(cap)
         return np.asarray(caps, dtype=float), warnings
+
+    def _ticker_info(self, ticker: str) -> dict[str, object]:
+        info = getattr(self._ticker_factory(ticker), "info", {}) or {}
+        return info if isinstance(info, dict) else {}
+
+    def _validate_active_metadata(self, tickers: list[str]) -> None:
+        for ticker in tickers:
+            try:
+                info = self._ticker_info(ticker)
+            except Exception:  # noqa: BLE001 - price freshness remains the authoritative fallback.
+                continue
+            if _metadata_indicates_inactive(info):
+                raise DataDownloadError(f"{ticker} appears inactive or delisted according to yfinance metadata.")
 
 
 def prepare_returns(request: SimulationInput, client: YFinanceClient | None = None) -> PreparedReturns:
@@ -134,6 +148,39 @@ def _first_positive_number(info: dict[str, object], keys: tuple[str, ...]) -> fl
     return 0.0
 
 
+def _metadata_indicates_inactive(info: dict[str, object]) -> bool:
+    false_flag_keys = ("active", "isActive", "tradeable", "isTradeable")
+    for key in false_flag_keys:
+        if _is_explicit_false(info.get(key)):
+            return True
+
+    quote_type = str(info.get("quoteType", "")).strip().upper()
+    if quote_type in {"NONE", "INVALID"}:
+        return True
+
+    inactive_markers = ("inactive", "delisted", "suspended")
+    for key, value in info.items():
+        if not isinstance(value, str):
+            continue
+        normalized_key = str(key).lower()
+        if "status" not in normalized_key and "state" not in normalized_key:
+            continue
+        normalized_value = value.strip().lower()
+        if any(marker in normalized_value for marker in inactive_markers):
+            return True
+    return False
+
+
+def _is_explicit_false(value: object) -> bool:
+    if value is False:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in {"false", "no", "0"}
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value == 0
+    return False
+
+
 def _extract_adjusted_close(raw: pd.DataFrame, expected_tickers: list[str]) -> pd.DataFrame:
     if raw is None or raw.empty:
         raise DataDownloadError("yfinance returned no price rows.")
@@ -156,13 +203,42 @@ def _extract_adjusted_close(raw: pd.DataFrame, expected_tickers: list[str]) -> p
 
     if isinstance(prices, pd.Series):
         prices = prices.to_frame(name=expected_tickers[0])
-    prices = prices.sort_index().ffill()
+    prices = prices.sort_index()
     prices.columns = [str(col).upper() for col in prices.columns]
     prices = prices.reindex(columns=expected_tickers)
     missing = prices.columns[prices.notna().sum() == 0].tolist()
     if missing:
         raise DataDownloadError(f"No adjusted price data available for: {', '.join(missing)}")
-    return prices
+    _validate_price_freshness(prices)
+    return prices.ffill()
+
+
+def _validate_price_freshness(prices: pd.DataFrame) -> None:
+    last_valid_dates = {
+        str(ticker): pd.Timestamp(prices[ticker].last_valid_index())
+        for ticker in prices.columns
+        if prices[ticker].last_valid_index() is not None
+    }
+    if not last_valid_dates:
+        return
+
+    latest_available_date = max(last_valid_dates.values())
+    stale_cutoff = latest_available_date - pd.Timedelta(days=MAX_STALE_PRICE_DAYS)
+    stale_tickers = {
+        ticker: last_date for ticker, last_date in last_valid_dates.items() if last_date < stale_cutoff
+    }
+    if not stale_tickers:
+        return
+
+    ticker, last_date = min(stale_tickers.items(), key=lambda item: item[1])
+    raise DataDownloadError(
+        f"{ticker} has no adjusted close after {_format_date(last_date)} while the latest available data is "
+        f"{_format_date(latest_available_date)}. It may be inactive, delisted, or unsupported."
+    )
+
+
+def _format_date(value: pd.Timestamp) -> str:
+    return pd.Timestamp(value).date().isoformat()
 
 
 def clean_daily_price_data(df: pd.DataFrame) -> pd.DataFrame:
