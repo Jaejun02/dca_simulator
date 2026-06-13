@@ -149,7 +149,7 @@ def _first_positive_number(info: dict[str, object], keys: tuple[str, ...]) -> fl
 
 
 def _metadata_indicates_inactive(info: dict[str, object]) -> bool:
-    false_flag_keys = ("active", "isActive", "tradeable", "isTradeable")
+    false_flag_keys = ("active", "isActive")
     for key in false_flag_keys:
         if _is_explicit_false(info.get(key)):
             return True

@@ -101,6 +101,20 @@ def test_yfinance_metadata_inactive_ticker_raises() -> None:
         client.download_adjusted_prices(["OLD"])
 
 
+def test_yfinance_tradeable_false_does_not_mean_inactive() -> None:
+    raw = pd.DataFrame({"Adj Close": [1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=2))
+
+    class Ticker:
+        info = {"tradeable": False, "quoteType": "ETF"}
+
+    client = YFinanceClient(download_func=lambda *_args, **_kwargs: raw, ticker_factory=lambda _ticker: Ticker(), retries=0)
+
+    prices, warnings = client.download_adjusted_prices(["SPY"])
+
+    assert warnings == []
+    assert prices["SPY"].tolist() == [1.0, 2.0]
+
+
 def test_yfinance_stale_adjusted_close_raises_before_forward_fill() -> None:
     dates = pd.to_datetime(["2024-01-01", "2024-01-02", "2024-02-15"])
     prices = pd.DataFrame(
