@@ -1,10 +1,81 @@
 # DCA Simulator
 
-FastAPI and React application for scenario-based DCA contribution optimization.
+DCA Simulator helps compare ways to allocate future dollar-cost-averaging contributions across a selected set of assets. It runs locally with a FastAPI backend and a React frontend.
+
+The app is built around a practical planning question:
+
+> Given current holdings, planned future contributions, and a target date, how should future contributions be split across assets under simulated market scenarios?
+
+It is a planning and comparison tool, not a market-prediction engine or a substitute for financial advice.
+
+It uses historical market data, robust risk estimation, scenario generation, and CVaR-based optimization to compare contribution policies across many possible futures, including unfavorable ones.
+
+## What It Does
+
+- Pulls adjusted market prices with `yfinance`.
+- Converts daily prices into monthly investment-date returns.
+- Cleans only likely idiosyncratic price artifacts.
+- Estimates a shrinkage-based mean and covariance model.
+- Generates short-horizon scenarios with stationary block bootstrap and longer-horizon scenarios with adaptive marginals plus a t-copula.
+- Solves for contribution weights under CVaR tail-risk and diversification constraints.
+- Reports allocation summaries alongside a diversified benchmark.
+
+## Inputs
+
+The main simulation input includes:
+
+- asset tickers and a market factor ticker,
+- start date, objective date, investment cadence, and contribution amount,
+- optional current holdings,
+- optional minimum and maximum contribution weights,
+- optional minimum effective assets constraint,
+- CVaR confidence level and optional tail-loss limit,
+- solver and random seed settings.
+
+The API provides runnable defaults. The current default asset universe is `SPY`, `AGG`, `IEF`, `TIP`, `BNDX`, `VNQ`, and `TQQQ`, with `VTI` as the default market factor.
+
+## Outputs
+
+Each run returns three allocation summaries:
+
+- **Minimum Risk:** the allocation summary from the lowest-tail-loss optimization pass, subject to active constraints and fallback checks.
+- **Target Return:** a growth-oriented allocation summary from either a mean-CVaR trade-off or a wealth maximization pass under a requested CVaR limit.
+- **Benchmark:** a diversified feasible baseline used for comparison and fallback.
+
+The reported weights are for future contributions. The optimizer does not force sales of existing holdings.
+
+## Methodology
+
+For the reasoning behind the model, start with [docs/README.md](docs/README.md).
+Those notes are written for business readers first, with formulas and implementation notes for technical readers.
+
+Recommended reading order:
+
+1. [DCA Core Logic](docs/theory/00-dca-core-logic.md)
+2. [Adaptive Winsorization](docs/theory/01-adaptive-winsorization.md)
+3. [Robust Mean-Variance Shrinkage](docs/theory/02-robust-mean-variance-shrinkage.md)
+4. [Stationary Block Bootstrap](docs/theory/03-stationary-block-bootstrap.md)
+5. [Adaptive Marginals and t-Copula](docs/theory/04-adaptive-marginals-t-copula.md)
+6. [Scenario-Based DCA Optimization](docs/theory/05-scenario-based-dca-optimization.md)
+
+## Architecture
+
+- **Backend:** FastAPI, Pydantic, pandas, NumPy, SciPy, statsmodels, scikit-learn, CVXPY, CLARABEL, and `yfinance`.
+- **Frontend:** React 19 and Vite.
+- **API:** run creation and polling endpoints under `/api/runs`, plus `/api/defaults` and `/api/health`.
+- **Static serving:** after a frontend build, FastAPI serves the built React app from `frontend/dist`.
 
 ## Setup
 
-Install Python dependencies into the existing project virtual environment:
+The project expects Python 3.12 or newer. The commands below assume Windows PowerShell and a project virtual environment at `.venv`.
+
+Create the virtual environment if it does not already exist:
+
+```powershell
+py -3.12 -m venv .venv
+```
+
+Install Python dependencies:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -67,4 +138,9 @@ cd frontend
 ..\.venv\Scripts\npm.cmd run build
 ```
 
-Live simulations use `yfinance`; network access is required for real market-data runs.
+## Notes and Limits
+
+- Live simulations use `yfinance`; network access is required for real market-data runs.
+- Results depend on historical data availability and the selected tickers.
+- Scenario results are planning estimates, not forecasts or investment recommendations.
+- The app does not directly model taxes, fees, slippage, account rules, or personal suitability.
