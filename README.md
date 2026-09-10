@@ -16,9 +16,11 @@ It uses historical market data, robust risk estimation, scenario generation, and
 - Converts daily prices into monthly investment-date returns.
 - Cleans only likely idiosyncratic price artifacts.
 - Estimates a shrinkage-based mean and covariance model.
-- Generates short-horizon scenarios with stationary block bootstrap and longer-horizon scenarios with adaptive marginals plus a t-copula.
-- Solves for contribution weights under CVaR tail-risk and diversification constraints.
-- Reports allocation summaries alongside a diversified benchmark.
+- Generates short-horizon scenarios (36 months or less) with stationary block bootstrap and longer-horizon scenarios with adaptive marginals plus a t-copula.
+- Doubles the scenario count until the CVaR estimate is stable (first-half vs full-sample CVaR within 1%) or the scenario cap is reached, and reports whether it converged.
+- Solves for contribution weights under CVaR tail-risk and HHI diversification constraints, falling through from the selected solver (CLARABEL by default) to ECOS and SCS.
+- Falls back to the diversified benchmark when no solver returns a usable solution, or when an unconstrained minimum-risk result has higher tail loss than the benchmark, and says so in the run warnings.
+- Reports allocation summaries alongside the benchmark.
 
 ## Inputs
 
@@ -62,7 +64,7 @@ Recommended reading order:
 
 - **Backend:** FastAPI, Pydantic, pandas, NumPy, SciPy, statsmodels, scikit-learn, CVXPY, CLARABEL, and `yfinance`.
 - **Frontend:** React 19 and Vite.
-- **API:** run creation and polling endpoints under `/api/runs`, plus `/api/defaults` and `/api/health`.
+- **API:** simulations run as background tasks; the client creates a run at `POST /api/runs` and polls `GET /api/runs/{run_id}` for progress and results, plus `/api/defaults` and `/api/health`.
 - **Static serving:** after a frontend build, FastAPI serves the built React app from `frontend/dist`.
 
 ## Setup
@@ -123,6 +125,8 @@ cd frontend
 After `frontend/dist` exists, the FastAPI app serves the built UI from `http://127.0.0.1:8000`.
 
 ## Tests
+
+Backend tests cover data handling, risk estimation, scenario generation and optimization (including the fallback policy), the API, and an end-to-end simulation run.
 
 Run backend tests:
 
